@@ -4,108 +4,156 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-NOPHI (No PHI) is a secure **MCP (Model Context Protocol) gateway** that allows AI coding assistants (Cursor, GitHub Copilot) to safely query healthcare/claims databases without exposing Protected Health Information. It acts as a redaction middleware between developer tools and production MySQL databases.
+NOPHI (No PHI) is a secure **MCP (Model Context Protocol) gateway** that allows AI coding assistants (Cursor, GitHub Copilot) to safely query healthcare databases without exposing PHI. It acts as a two-layer redaction middleware between developer tools and MySQL databases.
 
-## Planned Commands
+Built on the **full-stack-fastapi-template**: PostgreSQL (governance) + FastAPI + SQLModel + React + shadcn/ui + TanStack Query/Router + Vite + bun.
 
-Once initialized, the project will use:
+## Commands
+
+### Running the app
 
 ```bash
-# Python environment
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-# Run the FastAPI server
-uvicorn app.main:app --reload
-
-# Run tests
-pytest
-
-# Local databases
+# Start everything (db, backend, frontend) — the normal way to run the app
 docker compose up -d
 
-# Synthetic data generation
-python scripts/seed_data.py
+# Rebuild after code changes (frontend/backend Dockerfiles, pyproject.toml deps)
+docker compose up -d --build
+
+# View logs
+docker compose logs -f backend
+docker compose logs -f frontend
+```
+
+- Frontend: http://localhost:5173
+- Backend API: http://localhost:8000
+- API docs: http://localhost:8000/docs
+- Adminer (DB): http://localhost:8080
+
+### Backend dev tasks (local, no Docker needed)
+
+```bash
+# Linting and formatting
+uv run ruff check backend/app        # check
+uv run ruff check backend/app --fix  # auto-fix
+uv run ruff format backend/app       # format
+
+# Type checking
+uv run mypy backend/app
+uv run ty check backend/app
+
+# Run tests
+cd backend && uv run pytest
+
+# Run a single test
+cd backend && uv run pytest app/tests/path/to/test_file.py::test_name -v
+
+# DB migrations (run against Docker DB)
+cd backend && uv run alembic upgrade head
+cd backend && uv run alembic revision --autogenerate -m "description"
+```
+
+### Frontend dev tasks (local, no Docker needed)
+
+```bash
+# Lint and format (biome with --write --unsafe — run after creating/editing components)
+cd frontend && bun run lint
+
+# Type check
+cd frontend && bun run check-types    # or: bun run tsc --noEmit
+```
+
+### Client Generation
+
+After changing backend API routes, regenerate the frontend client:
+
+```bash
+# Canonical method (requires running backend)
+bash ./scripts/generate-client.sh
+
+# Manual method
+curl http://localhost:8000/api/v1/openapi.json -o frontend/openapi.json
+cd frontend && bun run generate-client
+```
+
+### After editing `backend/pyproject.toml`
+
+Must update `uv.lock` before Docker build:
+
+```bash
+docker run --rm -v $(pwd):/workspace -w /workspace python:3.10-slim bash -c "pip install uv -q && uv lock"
 ```
 
 ## Architecture
 
-The system is a **three-tier pipeline**:
-
 ```
 AI Client (Cursor/Copilot)
-    ↓ HTTPS + API key
-FastAPI MCP Gateway  ←→  Governance DB (PostgreSQL)
+    ↓ MCP over HTTP
+FastAPI MCP Gateway (/mcp)  ←→  Governance DB (PostgreSQL)
     ↓ redacted results
-    ↓─── Layer 1: Deterministic redaction (column-level rules from Governance DB)
-    ↓─── Layer 2: ML redaction (HuggingFace Privacy Filter, runs locally/GPU)
-Target MySQL Databases (3 schemas below)
+    ├── Layer 1: Rule-based (column-level rules, PyMySQL metadata lineage)
+    └── Layer 2: Regex catch-all (SSN, credit card, phone, email, DOB)
+Target MySQL Databases
 ```
 
-### Target Databases (MySQL)
+### Key Files
 
-Three mock healthcare databases used for development and testing:
+- `backend/app/main.py` — FastAPI app entry; mounts MCP at `/mcp`
+- `backend/app/mcp_server.py` — FastMCP server with `list_databases` and `execute_query` tools
+- `backend/app/redaction/layer1.py` — rule-based redaction via `cursor._result.fields` metadata lineage
+- `backend/app/redaction/layer2.py` — regex-based PHI scan on all string values
+- `backend/app/redaction/executor.py` — `execute_and_redact()` orchestrates both layers, enforces SELECT-only
+- `backend/app/api/routes/databases.py` — CRUD for TargetDatabase (MySQL connections)
+- `backend/app/api/routes/rules.py` — CRUD for RedactionRule (column → PHI type mappings)
+- `backend/app/api/routes/query.py` — POST `/query` endpoint
+- `frontend/src/routes/_layout/databases.tsx` — Databases management page
+- `frontend/src/routes/_layout/rules.tsx` — Redaction Rules management page
+- `frontend/src/routes/_layout/query.tsx` — SQL Query playground
 
-- **Intake_Gateway_DB** — raw EDI staging, claim intake; PHI targets: names, DOB, address, SSN
-- **Core_Adjudication_DB** — claims logic, adjudication state, stored procedures; PHI targets: member IDs, claim IDs, NPIs
-- **Finance_Ledger_DB** — AR mapping, payments, adjustments; PHI targets: tax IDs, account numbers
+### Models
 
-### Governance Database (PostgreSQL)
+`TargetDatabase` and `RedactionRule` are SQLModel tables in `backend/app/models.py`. `QueryRequest` and `QueryResult` are plain SQLModel classes (not tables).
 
-Stores redaction configuration and schema metadata:
+## Coding Standards
 
-- `Target_Databases` — connection strings and secrets
-- `Data_Dictionary` — cached schema metadata (populated by nightly discovery job)
-- `Redaction_Rules` — column-level PHI markers (managed via Admin UI)
+### Backend (ruff + mypy)
 
-### MCP Tools Exposed
+- **Unused FastAPI dependency params**: prefix with `_` to satisfy `ARG001`.
+  ```python
+  # Wrong — ruff ARG001 error
+  def route(current_user: CurrentUser):
+  # Correct
+  def route(_current_user: CurrentUser):
+  ```
+- Ruff config is in `backend/pyproject.toml`. Always run `uv run ruff check backend/app` before committing.
+- Pre-commit hooks enforce ruff, mypy, ty, and client generation automatically.
 
-- `execute_query(sql, database)` — executes arbitrary SQL and returns redacted results (primary tool)
-- `search_sproc_logic()` — returns sanitized stored procedure definitions
-- `get_masked_data_sample()` — returns schema + mock rows with PHI redacted
+### Frontend (biome)
 
-Raw SQL execution is intentionally allowed to support dynamic data analysis that predefined tools cannot cover. The redaction pipeline (not query restriction) is the security boundary.
+- Run `cd frontend && bun run lint` after creating or editing any component — biome auto-fixes formatting in-place.
+- **Zod v4 number fields**: `z.coerce.number()` infers `unknown` input in Zod v4, breaking `zodResolver` type inference. Use `z.number()` instead and wire up the input manually:
+  ```tsx
+  // Wrong in Zod v4
+  port: z.coerce.number().int().min(1).max(65535)
 
-### Redaction Pipeline
+  // Correct
+  port: z.number().int().min(1).max(65535)
+  // ... then in the FormField render:
+  <Input
+    type="number"
+    {...field}
+    onChange={(e) => field.onChange(e.target.valueAsNumber)}
+  />
+  ```
+- Frontend client (`src/client/`) is auto-generated — never edit it directly.
 
-Every query result — regardless of source tool — passes through both layers before being returned to the client. The pipeline is synchronous and fail-closed: if either layer errors, the request is rejected rather than returning potentially unredacted data.
+## Development Workflow
 
-**Layer 1 — Deterministic (rule-based)**:
-- Uses PyMySQL's `cursor._result.fields` for metadata lineage — identifies the true source table/column for every result column, even through aliases, JOINs, and CTEs
-- Looks up matching rows in `Redaction_Rules` and replaces PHI column values with `[REDACTED]`
-- Supports multiple databases; currently targets MySQL, designed to be DB-agnostic via driver abstraction
-- Redis caches `Redaction_Rules` lookups to avoid Governance DB round-trips on every query
+- **Everything runs in Docker**: `docker compose up -d` starts the full stack (db + backend + frontend)
+- Local tools (`uv`, `bun`) are only for dev tasks: linting, type-checking, test runs, client generation — not for running the app
+- After editing backend or frontend source files, rebuild the affected service: `docker compose up -d --build backend` or `docker compose up -d --build frontend`
+- The `.env` file is gitignored — copy `.env.example` and fill in secrets
+- Email addresses in `.env` must use valid TLDs (`.local` is invalid per RFC; use `.dev` or `.io`)
 
-**Layer 2 — ML catch-all (Privacy Filter)**:
-- OpenAI Privacy Filter token classifier (~50M active params from 1.5B total)
-- Runs locally/on-GPU — data never leaves the environment before this step
-- Scans all string values in the Layer 1 output for residual PHI (free-text fields, unexpected data in unclassified columns)
-- Any token classified as PII is replaced with `[REDACTED]`
+## MCP Server
 
-### Authentication
-
-Pass-through auth: the gateway forwards the developer's own database credentials so their existing DB permissions are enforced. Supports OAuth2/Entra ID, HashiCorp Vault (optional), or infrastructure proxy (Teleport).
-
-## Key Design Constraints
-
-- The Privacy Filter **must run locally** — data never reaches cloud inference endpoints before redaction
-- **Redaction is the security boundary**, not query restriction — raw SQL is allowed but results always pass both layers
-- The pipeline is **fail-closed**: if Layer 1 or Layer 2 errors, the request is rejected (no partial/unredacted results returned)
-- Metadata lineage tracking (`cursor._result.fields`) is critical for Layer 1 correctness on queries with aliases or JOINs
-- The Admin React UI manages `Redaction_Rules`; a nightly cron job refreshes `Data_Dictionary`
-- Query safety: raw SQL should be enforced as SELECT-only at the gateway; timeouts and row caps prevent runaway queries
-
-## Tech Stack
-
-- **Backend**: Python, FastAPI, PyMySQL, SQLAlchemy, Pandas
-- **ML**: HuggingFace Transformers (Privacy Filter model)
-- **Databases**: MySQL (target DBs), PostgreSQL (governance)
-- **Caching**: Redis
-- **Frontend**: React (Admin UI for governance config)
-- **Auth**: Authlib, MSAL
-- **Dev data**: Faker (synthetic PHI generation)
-- **Infra**: Docker Compose, Coolify
-
-## Design Reference
-
-Full architectural design and rationale is in `docs/conversation.txt`.
+The MCP gateway is mounted at `/mcp` using `mcp.streamable_http_app()`. Tools use lazy imports inside function bodies to avoid circular imports at module load time. The `execute_query` tool enforces SELECT-only SQL and passes results through both redaction layers.

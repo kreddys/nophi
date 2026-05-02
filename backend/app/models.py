@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from typing import Any
 
 from pydantic import EmailStr
 from sqlalchemy import DateTime
@@ -107,6 +108,116 @@ class ItemsPublic(SQLModel):
     data: list[ItemPublic]
     count: int
 
+
+# ── Target Databases ────────────────────────────────────────────────────────
+
+class TargetDatabaseBase(SQLModel):
+    name: str = Field(max_length=255)
+    db_type: str = Field(default="mysql", max_length=50)
+    host: str = Field(max_length=255)
+    port: int = Field(default=3306)
+    database_name: str = Field(max_length=255)
+    username: str = Field(max_length=255)
+    description: str | None = Field(default=None, max_length=500)
+    is_active: bool = True
+
+
+class TargetDatabaseCreate(TargetDatabaseBase):
+    password: str
+
+
+class TargetDatabaseUpdate(SQLModel):
+    name: str | None = Field(default=None, max_length=255)
+    host: str | None = Field(default=None, max_length=255)
+    port: int | None = None
+    database_name: str | None = Field(default=None, max_length=255)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = None
+    description: str | None = Field(default=None, max_length=500)
+    is_active: bool | None = None
+
+
+class TargetDatabase(TargetDatabaseBase, table=True):
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    password: str
+    created_at: datetime | None = Field(
+        default_factory=get_datetime_utc,
+        sa_type=DateTime(timezone=True),  # type: ignore
+    )
+    rules: list["RedactionRule"] = Relationship(
+        back_populates="database", cascade_delete=True
+    )
+
+
+class TargetDatabasePublic(TargetDatabaseBase):
+    id: uuid.UUID
+    created_at: datetime | None = None
+
+
+class TargetDatabasesPublic(SQLModel):
+    data: list[TargetDatabasePublic]
+    count: int
+
+
+# ── Redaction Rules ──────────────────────────────────────────────────────────
+
+class RedactionRuleBase(SQLModel):
+    table_name: str = Field(max_length=255)
+    column_name: str = Field(max_length=255)
+    phi_type: str = Field(max_length=100)
+    is_active: bool = True
+
+
+class RedactionRuleCreate(RedactionRuleBase):
+    database_id: uuid.UUID
+
+
+class RedactionRuleUpdate(SQLModel):
+    table_name: str | None = Field(default=None, max_length=255)
+    column_name: str | None = Field(default=None, max_length=255)
+    phi_type: str | None = Field(default=None, max_length=100)
+    is_active: bool | None = None
+
+
+class RedactionRule(RedactionRuleBase, table=True):
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    database_id: uuid.UUID = Field(
+        foreign_key="targetdatabase.id", nullable=False, ondelete="CASCADE"
+    )
+    created_at: datetime | None = Field(
+        default_factory=get_datetime_utc,
+        sa_type=DateTime(timezone=True),  # type: ignore
+    )
+    database: TargetDatabase | None = Relationship(back_populates="rules")
+
+
+class RedactionRulePublic(RedactionRuleBase):
+    id: uuid.UUID
+    database_id: uuid.UUID
+    created_at: datetime | None = None
+
+
+class RedactionRulesPublic(SQLModel):
+    data: list[RedactionRulePublic]
+    count: int
+
+
+# ── Query ────────────────────────────────────────────────────────────────────
+
+class QueryRequest(SQLModel):
+    database_id: uuid.UUID
+    sql: str
+    max_rows: int = Field(default=100, le=1000)
+
+
+class QueryResult(SQLModel):
+    columns: list[str]
+    rows: list[dict[str, Any]]
+    row_count: int
+    redacted_count: int
+
+
+# ── Generic ──────────────────────────────────────────────────────────────────
 
 # Generic message
 class Message(SQLModel):

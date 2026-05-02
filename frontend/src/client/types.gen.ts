@@ -52,6 +52,92 @@ export type PrivateUserCreate = {
     is_verified?: boolean;
 };
 
+export type QueryRequest = {
+    database_id: string;
+    sql: string;
+    max_rows?: number;
+};
+
+export type QueryResult = {
+    columns: Array<(string)>;
+    rows: Array<{
+        [key: string]: unknown;
+    }>;
+    row_count: number;
+    redacted_count: number;
+};
+
+export type RedactionRuleCreate = {
+    table_name: string;
+    column_name: string;
+    phi_type: string;
+    is_active?: boolean;
+    database_id: string;
+};
+
+export type RedactionRulePublic = {
+    table_name: string;
+    column_name: string;
+    phi_type: string;
+    is_active?: boolean;
+    id: string;
+    database_id: string;
+    created_at?: (string | null);
+};
+
+export type RedactionRulesPublic = {
+    data: Array<RedactionRulePublic>;
+    count: number;
+};
+
+export type RedactionRuleUpdate = {
+    table_name?: (string | null);
+    column_name?: (string | null);
+    phi_type?: (string | null);
+    is_active?: (boolean | null);
+};
+
+export type TargetDatabaseCreate = {
+    name: string;
+    db_type?: string;
+    host: string;
+    port?: number;
+    database_name: string;
+    username: string;
+    description?: (string | null);
+    is_active?: boolean;
+    password: string;
+};
+
+export type TargetDatabasePublic = {
+    name: string;
+    db_type?: string;
+    host: string;
+    port?: number;
+    database_name: string;
+    username: string;
+    description?: (string | null);
+    is_active?: boolean;
+    id: string;
+    created_at?: (string | null);
+};
+
+export type TargetDatabasesPublic = {
+    data: Array<TargetDatabasePublic>;
+    count: number;
+};
+
+export type TargetDatabaseUpdate = {
+    name?: (string | null);
+    host?: (string | null);
+    port?: (number | null);
+    database_name?: (string | null);
+    username?: (string | null);
+    password?: (string | null);
+    description?: (string | null);
+    is_active?: (boolean | null);
+};
+
 export type Token = {
     access_token: string;
     token_type?: string;
@@ -112,6 +198,38 @@ export type ValidationError = {
         [key: string]: unknown;
     };
 };
+
+export type DatabasesReadDatabasesData = {
+    limit?: number;
+    skip?: number;
+};
+
+export type DatabasesReadDatabasesResponse = (TargetDatabasesPublic);
+
+export type DatabasesCreateDatabaseData = {
+    requestBody: TargetDatabaseCreate;
+};
+
+export type DatabasesCreateDatabaseResponse = (TargetDatabasePublic);
+
+export type DatabasesReadDatabaseData = {
+    id: string;
+};
+
+export type DatabasesReadDatabaseResponse = (TargetDatabasePublic);
+
+export type DatabasesUpdateDatabaseData = {
+    id: string;
+    requestBody: TargetDatabaseUpdate;
+};
+
+export type DatabasesUpdateDatabaseResponse = (TargetDatabasePublic);
+
+export type DatabasesDeleteDatabaseData = {
+    id: string;
+};
+
+export type DatabasesDeleteDatabaseResponse = (Message);
 
 export type ItemsReadItemsData = {
     limit?: number;
@@ -176,6 +294,45 @@ export type PrivateCreateUserData = {
 };
 
 export type PrivateCreateUserResponse = (UserPublic);
+
+export type QueryExecuteQueryData = {
+    requestBody: QueryRequest;
+};
+
+export type QueryExecuteQueryResponse = (QueryResult);
+
+export type RulesReadRulesData = {
+    databaseId?: (string | null);
+    limit?: number;
+    skip?: number;
+};
+
+export type RulesReadRulesResponse = (RedactionRulesPublic);
+
+export type RulesCreateRuleData = {
+    requestBody: RedactionRuleCreate;
+};
+
+export type RulesCreateRuleResponse = (RedactionRulePublic);
+
+export type RulesReadRuleData = {
+    id: string;
+};
+
+export type RulesReadRuleResponse = (RedactionRulePublic);
+
+export type RulesUpdateRuleData = {
+    id: string;
+    requestBody: RedactionRuleUpdate;
+};
+
+export type RulesUpdateRuleResponse = (RedactionRulePublic);
+
+export type RulesDeleteRuleData = {
+    id: string;
+};
+
+export type RulesDeleteRuleResponse = (Message);
 
 export type UsersReadUsersData = {
     limit?: number;

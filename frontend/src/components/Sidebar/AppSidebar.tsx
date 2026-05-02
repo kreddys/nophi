@@ -1,4 +1,11 @@
-import { Briefcase, Home, Users } from "lucide-react"
+import {
+  Briefcase,
+  Database,
+  Home,
+  ShieldCheck,
+  Terminal,
+  Users,
+} from "lucide-react"
 
 import { SidebarAppearance } from "@/components/Common/Appearance"
 import { Logo } from "@/components/Common/Logo"
@@ -14,6 +21,9 @@ import { User } from "./User"
 
 const baseItems: Item[] = [
   { icon: Home, title: "Dashboard", path: "/" },
+  { icon: Database, title: "Databases", path: "/databases" },
+  { icon: ShieldCheck, title: "Redaction Rules", path: "/rules" },
+  { icon: Terminal, title: "Query", path: "/query" },
   { icon: Briefcase, title: "Items", path: "/items" },
 ]
 

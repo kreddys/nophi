@@ -3,7 +3,113 @@
 import type { CancelablePromise } from './core/CancelablePromise';
 import { OpenAPI } from './core/OpenAPI';
 import { request as __request } from './core/request';
-import type { ItemsReadItemsData, ItemsReadItemsResponse, ItemsCreateItemData, ItemsCreateItemResponse, ItemsReadItemData, ItemsReadItemResponse, ItemsUpdateItemData, ItemsUpdateItemResponse, ItemsDeleteItemData, ItemsDeleteItemResponse, LoginLoginAccessTokenData, LoginLoginAccessTokenResponse, LoginTestTokenResponse, LoginRecoverPasswordData, LoginRecoverPasswordResponse, LoginResetPasswordData, LoginResetPasswordResponse, LoginRecoverPasswordHtmlContentData, LoginRecoverPasswordHtmlContentResponse, PrivateCreateUserData, PrivateCreateUserResponse, UsersReadUsersData, UsersReadUsersResponse, UsersCreateUserData, UsersCreateUserResponse, UsersReadUserMeResponse, UsersDeleteUserMeResponse, UsersUpdateUserMeData, UsersUpdateUserMeResponse, UsersUpdatePasswordMeData, UsersUpdatePasswordMeResponse, UsersRegisterUserData, UsersRegisterUserResponse, UsersReadUserByIdData, UsersReadUserByIdResponse, UsersUpdateUserData, UsersUpdateUserResponse, UsersDeleteUserData, UsersDeleteUserResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse } from './types.gen';
+import type { DatabasesReadDatabasesData, DatabasesReadDatabasesResponse, DatabasesCreateDatabaseData, DatabasesCreateDatabaseResponse, DatabasesReadDatabaseData, DatabasesReadDatabaseResponse, DatabasesUpdateDatabaseData, DatabasesUpdateDatabaseResponse, DatabasesDeleteDatabaseData, DatabasesDeleteDatabaseResponse, ItemsReadItemsData, ItemsReadItemsResponse, ItemsCreateItemData, ItemsCreateItemResponse, ItemsReadItemData, ItemsReadItemResponse, ItemsUpdateItemData, ItemsUpdateItemResponse, ItemsDeleteItemData, ItemsDeleteItemResponse, LoginLoginAccessTokenData, LoginLoginAccessTokenResponse, LoginTestTokenResponse, LoginRecoverPasswordData, LoginRecoverPasswordResponse, LoginResetPasswordData, LoginResetPasswordResponse, LoginRecoverPasswordHtmlContentData, LoginRecoverPasswordHtmlContentResponse, PrivateCreateUserData, PrivateCreateUserResponse, QueryExecuteQueryData, QueryExecuteQueryResponse, RulesReadRulesData, RulesReadRulesResponse, RulesCreateRuleData, RulesCreateRuleResponse, RulesReadRuleData, RulesReadRuleResponse, RulesUpdateRuleData, RulesUpdateRuleResponse, RulesDeleteRuleData, RulesDeleteRuleResponse, UsersReadUsersData, UsersReadUsersResponse, UsersCreateUserData, UsersCreateUserResponse, UsersReadUserMeResponse, UsersDeleteUserMeResponse, UsersUpdateUserMeData, UsersUpdateUserMeResponse, UsersUpdatePasswordMeData, UsersUpdatePasswordMeResponse, UsersRegisterUserData, UsersRegisterUserResponse, UsersReadUserByIdData, UsersReadUserByIdResponse, UsersUpdateUserData, UsersUpdateUserResponse, UsersDeleteUserData, UsersDeleteUserResponse, UtilsTestEmailData, UtilsTestEmailResponse, UtilsHealthCheckResponse } from './types.gen';
+
+export class DatabasesService {
+    /**
+     * Read Databases
+     * @param data The data for the request.
+     * @param data.skip
+     * @param data.limit
+     * @returns TargetDatabasesPublic Successful Response
+     * @throws ApiError
+     */
+    public static readDatabases(data: DatabasesReadDatabasesData = {}): CancelablePromise<DatabasesReadDatabasesResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/databases/',
+            query: {
+                skip: data.skip,
+                limit: data.limit
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Create Database
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns TargetDatabasePublic Successful Response
+     * @throws ApiError
+     */
+    public static createDatabase(data: DatabasesCreateDatabaseData): CancelablePromise<DatabasesCreateDatabaseResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/databases/',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Read Database
+     * @param data The data for the request.
+     * @param data.id
+     * @returns TargetDatabasePublic Successful Response
+     * @throws ApiError
+     */
+    public static readDatabase(data: DatabasesReadDatabaseData): CancelablePromise<DatabasesReadDatabaseResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/databases/{id}',
+            path: {
+                id: data.id
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Update Database
+     * @param data The data for the request.
+     * @param data.id
+     * @param data.requestBody
+     * @returns TargetDatabasePublic Successful Response
+     * @throws ApiError
+     */
+    public static updateDatabase(data: DatabasesUpdateDatabaseData): CancelablePromise<DatabasesUpdateDatabaseResponse> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/databases/{id}',
+            path: {
+                id: data.id
+            },
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Delete Database
+     * @param data The data for the request.
+     * @param data.id
+     * @returns Message Successful Response
+     * @throws ApiError
+     */
+    public static deleteDatabase(data: DatabasesDeleteDatabaseData): CancelablePromise<DatabasesDeleteDatabaseResponse> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/databases/{id}',
+            path: {
+                id: data.id
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
 
 export class ItemsService {
     /**
@@ -228,6 +334,135 @@ export class PrivateService {
             url: '/api/v1/private/users/',
             body: data.requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
+export class QueryService {
+    /**
+     * Execute Query
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns QueryResult Successful Response
+     * @throws ApiError
+     */
+    public static executeQuery(data: QueryExecuteQueryData): CancelablePromise<QueryExecuteQueryResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/query/',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+}
+
+export class RulesService {
+    /**
+     * Read Rules
+     * @param data The data for the request.
+     * @param data.databaseId
+     * @param data.skip
+     * @param data.limit
+     * @returns RedactionRulesPublic Successful Response
+     * @throws ApiError
+     */
+    public static readRules(data: RulesReadRulesData = {}): CancelablePromise<RulesReadRulesResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/rules/',
+            query: {
+                database_id: data.databaseId,
+                skip: data.skip,
+                limit: data.limit
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Create Rule
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns RedactionRulePublic Successful Response
+     * @throws ApiError
+     */
+    public static createRule(data: RulesCreateRuleData): CancelablePromise<RulesCreateRuleResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/rules/',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Read Rule
+     * @param data The data for the request.
+     * @param data.id
+     * @returns RedactionRulePublic Successful Response
+     * @throws ApiError
+     */
+    public static readRule(data: RulesReadRuleData): CancelablePromise<RulesReadRuleResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/rules/{id}',
+            path: {
+                id: data.id
+            },
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Update Rule
+     * @param data The data for the request.
+     * @param data.id
+     * @param data.requestBody
+     * @returns RedactionRulePublic Successful Response
+     * @throws ApiError
+     */
+    public static updateRule(data: RulesUpdateRuleData): CancelablePromise<RulesUpdateRuleResponse> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/rules/{id}',
+            path: {
+                id: data.id
+            },
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: 'Validation Error'
+            }
+        });
+    }
+    
+    /**
+     * Delete Rule
+     * @param data The data for the request.
+     * @param data.id
+     * @returns Message Successful Response
+     * @throws ApiError
+     */
+    public static deleteRule(data: RulesDeleteRuleData): CancelablePromise<RulesDeleteRuleResponse> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/rules/{id}',
+            path: {
+                id: data.id
+            },
             errors: {
                 422: 'Validation Error'
             }
