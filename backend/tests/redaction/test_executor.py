@@ -83,6 +83,7 @@ def test_l1_ssn_redacted_by_rule(target_db: TargetDatabase) -> None:
         assert row["ssn"] == "[REDACTED]", f"ssn not redacted: {row}"
         assert isinstance(row["id"], int)  # integer — L3 skips non-strings
     assert result["redacted_count"] == 5
+    assert result["redacted_by"] == {"l1_rules": 5, "l2_regex": 0, "l3_model": 0}
 
 
 def test_l1_multiple_phi_columns(target_db: TargetDatabase) -> None:
@@ -102,6 +103,7 @@ def test_l1_multiple_phi_columns(target_db: TargetDatabase) -> None:
         assert row["phone"] == "[REDACTED]"
         assert isinstance(row["id"], int)  # integer — L3 skips non-strings
     assert result["redacted_count"] == 15  # 5 rows × 3 columns
+    assert result["redacted_by"] == {"l1_rules": 15, "l2_regex": 0, "l3_model": 0}
 
 
 def test_l1_aliased_column_redacted(target_db: TargetDatabase) -> None:
@@ -138,6 +140,7 @@ def test_l1_no_rules_returns_raw(target_db: TargetDatabase) -> None:
     )
     assert result["row_count"] == 5
     assert result["redacted_count"] == 0
+    assert result["redacted_by"] == {"l1_rules": 0, "l2_regex": 0, "l3_model": 0}
     for row in result["rows"]:
         assert "[REDACTED]" not in str(row.values())
 
@@ -208,6 +211,28 @@ def test_both_layers_combined(target_db: TargetDatabase) -> None:
         assert row["ssn"] == "[REDACTED]"
         assert "123-45-6789" not in row["note"]
         assert "@example.com" not in row["note"]
+
+
+def test_all_three_layers_contribute_to_redacted_by(target_db: TargetDatabase) -> None:
+    """Verify redacted_by shows a non-zero count from each of the three layers.
+
+    ssn column + rule       → L1 fires
+    free_text note          → L2 fires (SSN/email patterns in prose)
+    CONCAT(first, last)     → L3 fires (full name, no rule or regex)
+    """
+    rules = [_rule("patients", "ssn", "SSN")]
+    sql = """
+        SELECT p.ssn, n.note, CONCAT(p.first_name, ' ', p.last_name) AS full_name
+        FROM patients p
+        JOIN free_text_notes n ON n.patient_id = p.id
+        LIMIT 1
+    """
+    result = execute_and_redact(target_db, sql, rules)
+    rb = result["redacted_by"]
+    assert rb["l1_rules"] >= 1, "Layer 1 (rule) did not fire"
+    assert rb["l2_regex"] >= 1, "Layer 2 (regex) did not fire"
+    assert rb["l3_model"] >= 1, "Layer 3 (ML model) did not fire"
+    assert result["redacted_count"] == rb["l1_rules"] + rb["l2_regex"] + rb["l3_model"]
 
 
 # ---------------------------------------------------------------------------

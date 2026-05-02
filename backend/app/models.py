@@ -210,11 +210,18 @@ class QueryRequest(SQLModel):
     max_rows: int = Field(default=100, le=1000)
 
 
+class RedactionBreakdown(SQLModel):
+    l1_rules: int
+    l2_regex: int
+    l3_model: int
+
+
 class QueryResult(SQLModel):
     columns: list[str]
     rows: list[dict[str, Any]]
     row_count: int
     redacted_count: int
+    redacted_by: RedactionBreakdown
 
 
 # ── Generic ──────────────────────────────────────────────────────────────────

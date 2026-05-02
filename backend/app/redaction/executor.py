@@ -265,7 +265,10 @@ def execute_and_redact(
         engine.dispose()
 
     if not col_names:
-        return {"columns": [], "rows": [], "row_count": 0, "redacted_count": 0}
+        return {
+            "columns": [], "rows": [], "row_count": 0, "redacted_count": 0,
+            "redacted_by": {"l1_rules": 0, "l2_regex": 0, "l3_model": 0},
+        }
 
     deduped_names = _deduplicate_names(col_names)
 
@@ -300,4 +303,5 @@ def execute_and_redact(
         "rows": rows,
         "row_count": len(rows),
         "redacted_count": l1_count + l2_count + l3_count,
+        "redacted_by": {"l1_rules": l1_count, "l2_regex": l2_count, "l3_model": l3_count},
     }

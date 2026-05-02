@@ -148,4 +148,7 @@ def test_empty_result_returns_empty() -> None:
     with patch("app.redaction.executor._build_engine", return_value=mock_engine):
         result = execute_and_redact(db, "SELECT 1", [])
 
-    assert result == {"columns": [], "rows": [], "row_count": 0, "redacted_count": 0}
+    assert result == {
+        "columns": [], "rows": [], "row_count": 0, "redacted_count": 0,
+        "redacted_by": {"l1_rules": 0, "l2_regex": 0, "l3_model": 0},
+    }
