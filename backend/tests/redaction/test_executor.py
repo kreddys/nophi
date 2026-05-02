@@ -11,6 +11,7 @@ import uuid
 import pymysql
 import pytest
 
+from app.core.crypto import encrypt_password
 from app.models import RedactionRule, TargetDatabase
 from app.redaction.executor import execute_and_redact
 
@@ -51,7 +52,7 @@ def target_db() -> TargetDatabase:
         host=MYSQL_HOST,
         port=MYSQL_PORT,
         username=MYSQL_USER,
-        password=MYSQL_PASSWORD,
+        password=encrypt_password(MYSQL_PASSWORD),
         database_name=MYSQL_DB,
         db_type="mysql",
         is_active=True,

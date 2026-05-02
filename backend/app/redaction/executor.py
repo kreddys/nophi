@@ -5,6 +5,7 @@ from decimal import Decimal
 import pymysql
 import pymysql.cursors
 
+from app.core.crypto import decrypt_password
 from app.models import RedactionRule, TargetDatabase
 from app.redaction import layer1, layer2
 
@@ -15,12 +16,10 @@ _STRING_LITERAL_RE = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"", re.DO
 # SELECT ... INTO OUTFILE/DUMPFILE writes data to the filesystem
 _SELECT_INTO_RE = re.compile(r"\binto\s+(outfile|dumpfile)\b", re.IGNORECASE)
 
-_DISALLOWED = frozenset(
-    {
-        "insert", "update", "delete", "drop", "truncate",
-        "alter", "create", "replace", "grant", "revoke", "call", "load", "show",
-    }
-)
+# Allowlist: only these first tokens are permitted. Everything else — including
+# unknown future SQL keywords, conditional comments that strip to "", or any
+# statement we haven't thought of — is rejected by default.
+_ALLOWED_FIRST_TOKENS = frozenset({"select", "with"})
 
 # Seconds to wait for a query result before giving up
 _QUERY_TIMEOUT = 30
@@ -72,7 +71,7 @@ def _connect(db: TargetDatabase) -> pymysql.Connection:  # type: ignore[type-arg
         host=db.host,
         port=db.port,
         user=db.username,
-        password=db.password,
+        password=decrypt_password(db.password),
         database=db.database_name,
         connect_timeout=10,
         read_timeout=_QUERY_TIMEOUT,
@@ -107,7 +106,7 @@ def execute_and_redact(
     rules: list[RedactionRule],
     max_rows: int = 100,
 ) -> dict:  # type: ignore[type-arg]
-    if _first_sql_token(sql) in _DISALLOWED or not _is_safe_select(sql):
+    if _first_sql_token(sql) not in _ALLOWED_FIRST_TOKENS or not _is_safe_select(sql):
         raise ValueError("Only SELECT queries are allowed")
 
     conn = _connect(db)

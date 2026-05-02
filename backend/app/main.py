@@ -5,6 +5,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from app.api.main import api_router
 from app.core.config import settings
+from app.core.mcp_auth import MCPAuthMiddleware
 from app.mcp_server import mcp
 
 
@@ -32,4 +33,4 @@ if settings.all_cors_origins:
     )
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
-app.mount("/mcp", mcp.streamable_http_app())
+app.mount("/mcp", MCPAuthMiddleware(mcp.streamable_http_app()))

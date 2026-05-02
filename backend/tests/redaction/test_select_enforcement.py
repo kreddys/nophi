@@ -4,8 +4,14 @@ import uuid
 
 import pytest
 
+from app.core.crypto import encrypt_password
 from app.models import TargetDatabase
-from app.redaction.executor import _first_sql_token, _is_safe_select, execute_and_redact
+from app.redaction.executor import (
+    _ALLOWED_FIRST_TOKENS,
+    _first_sql_token,
+    _is_safe_select,
+    execute_and_redact,
+)
 
 MYSQL_HOST = "localhost"
 MYSQL_PORT = 3306
@@ -83,6 +89,7 @@ def test_is_safe_select(sql: str, safe: bool) -> None:
 @pytest.mark.parametrize(
     "sql",
     [
+        # --- Standard write statements ---
         "INSERT INTO patients VALUES (1)",
         "UPDATE patients SET ssn='x'",
         "DELETE FROM patients",
@@ -97,16 +104,28 @@ def test_is_safe_select(sql: str, safe: bool) -> None:
         "LOAD DATA INFILE '/x.csv' INTO TABLE patients",
         "SHOW TABLES",
         "SHOW DATABASES",
-        # Comment-prefixed DDL — the real threat
+        # --- Comment-prefixed DDL ---
         "/* safe looking */ DROP TABLE patients",
         "-- comment\nDELETE FROM patients",
-        # SELECT INTO OUTFILE — first token is SELECT but writes to filesystem
+        # --- MySQL conditional comment bypass (previously undetected) ---
+        # _COMMENT_RE strips /*!...*/ leaving "" which is not in _ALLOWED
+        "/*!50700 DROP TABLE patients */",
+        "/*!32302 DELETE FROM patients */",
+        "/*!50700 INSERT INTO patients VALUES(1) */",
+        # --- SELECT INTO OUTFILE ---
         "SELECT * FROM patients INTO OUTFILE '/tmp/leak.csv'",
         "SELECT ssn FROM patients INTO DUMPFILE '/tmp/leak.txt'",
         "/* audit */ SELECT * FROM patients INTO OUTFILE '/tmp/x'",
+        # --- Anything unknown is rejected by default (allowlist benefit) ---
+        "EXEC sp_something",
+        "HANDLER patients OPEN",
+        "LOCK TABLES patients READ",
+        "IMPORT TABLE FROM '/tmp/x.sdi'",
+        "",        # empty string
+        "   ",     # whitespace only
     ],
 )
-def test_disallowed_sql_raises(sql: str) -> None:
+def test_non_select_sql_raises(sql: str) -> None:
     db = TargetDatabase(
         id=uuid.uuid4(), name="x", host="localhost", port=3306,
         username="x", password="x", database_name="x",
@@ -114,6 +133,23 @@ def test_disallowed_sql_raises(sql: str) -> None:
     )
     with pytest.raises(ValueError, match="Only SELECT"):
         execute_and_redact(db, sql, [])
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM patients",
+        "  SELECT id FROM patients WHERE id = 1",
+        "/* comment */ SELECT 1",
+        "-- comment\nSELECT 1",
+        "WITH cte AS (SELECT id FROM patients) SELECT * FROM cte",
+        "WITH RECURSIVE r AS (SELECT 1) SELECT * FROM r",
+    ],
+)
+def test_allowed_sql_does_not_raise_on_check(sql: str) -> None:
+    """Allowlisted SQL passes the enforcement gate (may still fail at DB connection)."""
+    assert _first_sql_token(sql) in _ALLOWED_FIRST_TOKENS
+    assert _is_safe_select(sql)
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +168,7 @@ def target_db() -> TargetDatabase:
     return TargetDatabase(
         id=uuid.uuid4(), name="Test MySQL",
         host=MYSQL_HOST, port=MYSQL_PORT,
-        username=MYSQL_USER, password=MYSQL_PASSWORD,
+        username=MYSQL_USER, password=encrypt_password(MYSQL_PASSWORD),
         database_name=MYSQL_DB, db_type="mysql", is_active=True,
     )
 

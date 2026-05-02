@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from sqlmodel import col, func, select
 
 from app.api.deps import CurrentUser, SessionDep
+from app.core.crypto import encrypt_password
 from app.models import (
     Message,
     TargetDatabase,
@@ -47,7 +48,9 @@ def read_database(
 def create_database(
     *, session: SessionDep, _current_user: CurrentUser, db_in: TargetDatabaseCreate
 ) -> Any:
-    db = TargetDatabase.model_validate(db_in)
+    data = db_in.model_dump()
+    data["password"] = encrypt_password(data["password"])
+    db = TargetDatabase.model_validate(data)
     session.add(db)
     session.commit()
     session.refresh(db)
@@ -65,7 +68,10 @@ def update_database(
     db = session.get(TargetDatabase, id)
     if not db:
         raise HTTPException(status_code=404, detail="Database not found")
-    db.sqlmodel_update(db_in.model_dump(exclude_unset=True))
+    update_data = db_in.model_dump(exclude_unset=True)
+    if "password" in update_data and update_data["password"]:
+        update_data["password"] = encrypt_password(update_data["password"])
+    db.sqlmodel_update(update_data)
     session.add(db)
     session.commit()
     session.refresh(db)

@@ -3,6 +3,7 @@
 import uuid
 from unittest.mock import MagicMock, patch
 
+from app.core.crypto import encrypt_password
 from app.models import TargetDatabase
 from app.redaction.executor import (
     _QUERY_TIMEOUT,
@@ -68,7 +69,7 @@ def test_connect_includes_read_and_write_timeouts() -> None:
     """_connect must pass read_timeout and write_timeout to pymysql.connect."""
     db = TargetDatabase(
         id=uuid.uuid4(), name="x", host="localhost", port=3306,
-        username="user", password="pass", database_name="db",
+        username="user", password=encrypt_password("pass"), database_name="db",
         db_type="mysql", is_active=True,
     )
     with patch("app.redaction.executor.pymysql.connect") as mock_connect:
@@ -92,7 +93,7 @@ def test_none_result_returns_empty() -> None:
     """If cursor._result is None, execute_and_redact returns an empty result."""
     db = TargetDatabase(
         id=uuid.uuid4(), name="x", host="localhost", port=3306,
-        username="user", password="pass", database_name="db",
+        username="user", password=encrypt_password("pass"), database_name="db",
         db_type="mysql", is_active=True,
     )
 

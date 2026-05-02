@@ -1,5 +1,5 @@
 CREATE DATABASE IF NOT EXISTS intake_db;
-GRANT ALL PRIVILEGES ON intake_db.* TO 'nophi'@'%';
+GRANT SELECT ON intake_db.* TO 'nophi'@'%';
 FLUSH PRIVILEGES;
 USE intake_db;
 

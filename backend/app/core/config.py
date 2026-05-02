@@ -2,6 +2,7 @@ import secrets
 import warnings
 from typing import Annotated, Any, Literal
 
+from cryptography.fernet import Fernet
 from pydantic import (
     AnyUrl,
     BeforeValidator,
@@ -9,6 +10,7 @@ from pydantic import (
     HttpUrl,
     PostgresDsn,
     computed_field,
+    field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -94,6 +96,20 @@ class Settings(BaseSettings):
     FIRST_SUPERUSER: EmailStr
     FIRST_SUPERUSER_PASSWORD: str
 
+    DB_ENCRYPTION_KEY: str
+
+    @field_validator("DB_ENCRYPTION_KEY")
+    @classmethod
+    def _validate_fernet_key(cls, v: str) -> str:
+        try:
+            Fernet(v.encode())
+        except Exception as exc:
+            raise ValueError(
+                "DB_ENCRYPTION_KEY must be a valid Fernet key. "
+                "Generate one with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
+            ) from exc
+        return v
+
     def _check_default_secret(self, var_name: str, value: str | None) -> None:
         if value == "changethis":
             message = (
@@ -112,7 +128,7 @@ class Settings(BaseSettings):
         self._check_default_secret(
             "FIRST_SUPERUSER_PASSWORD", self.FIRST_SUPERUSER_PASSWORD
         )
-
+        self._check_default_secret("DB_ENCRYPTION_KEY", self.DB_ENCRYPTION_KEY)
         return self
 
 
