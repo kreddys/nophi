@@ -42,10 +42,9 @@ def execute_query(sql: str, database_id: str) -> dict:  # type: ignore[type-arg]
     from app.core.db import engine
     from app.models import RedactionRule, TargetDatabase
     from app.redaction import executor
+    from app.redaction.executor import _DISALLOWED, _first_sql_token
 
-    disallowed = {"insert", "update", "delete", "drop", "truncate", "alter", "create"}
-    first_token = sql.strip().split()[0].lower() if sql.strip() else ""
-    if first_token in disallowed:
+    if _first_sql_token(sql) in _DISALLOWED:
         return {"error": "Only SELECT queries are allowed"}
 
     try:

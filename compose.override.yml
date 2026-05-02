@@ -87,6 +87,24 @@ services:
       SMTP_TLS: "false"
       EMAILS_FROM_EMAIL: "noreply@example.com"
 
+  mysql:
+    image: mysql:8.4
+    restart: "no"
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: nophi_test
+      MYSQL_USER: nophi
+      MYSQL_PASSWORD: nophi_test
+    volumes:
+      - ./mysql-init:/docker-entrypoint-initdb.d:ro
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-pnophi_test"]
+      interval: 10s
+      retries: 5
+      start_period: 30s
+
   mailcatcher:
     image: schickling/mailcatcher
     ports:
@@ -128,6 +146,9 @@ services:
       - ./frontend/test-results:/app/frontend/test-results
     ports:
       - 9323:9323
+
+volumes:
+  mysql-data:
 
 networks:
   traefik-public:
