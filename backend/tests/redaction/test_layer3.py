@@ -88,16 +88,15 @@ def test_apply_full_name_uppercase_redacted() -> None:
 
 
 def test_apply_single_first_name_uppercase_not_caught() -> None:
-    """Known gap: single uppercase first name without context is missed."""
+    """Known gap: single uppercase first name without surrounding context is missed."""
     rows = [{"fname": "ALICE"}]
     result, count = apply(rows)
-    # Document the known miss — single all-caps first name is ambiguous
     assert result[0]["fname"] == "ALICE"
     assert count == 0
 
 
 def test_apply_single_first_name_mixed_case_caught() -> None:
-    """Single mixed-case first name in context IS caught."""
+    """Single mixed-case first name in sentence context IS caught."""
     rows = [{"note": "Follow up with Alice regarding results"}]
     result, count = apply(rows)
     assert "Alice" not in result[0]["note"]
