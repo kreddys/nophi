@@ -20,6 +20,10 @@ dependencies = [
     "pyjwt<3.0.0,>=2.8.0",
     "pwdlib[argon2,bcrypt]>=0.3.0",
     "pymysql>=1.1.0",
+    "sqlalchemy>=2.0.0",
+    "sqlglot>=20.0.0",
+    "transformers>=4.40.0",
+    "torch>=2.0.0",
     "mcp[cli]>=1.9.0",
     "cryptography>=41.0.0",
 ]

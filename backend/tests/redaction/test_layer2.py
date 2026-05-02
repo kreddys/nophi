@@ -69,3 +69,27 @@ def test_apply_empty_rows() -> None:
     result, count = layer2.apply([])
     assert result == []
     assert count == 0
+
+
+def test_bare_9digit_ssn_without_separators_not_caught() -> None:
+    """Known gap: SSN stored without dashes or dots is not caught by L2 regex.
+
+    Some systems store SSNs as '123456789'. L3 is also unlikely to recognise
+    a plain 9-digit number as PHI without surrounding context.
+    """
+    result = layer2._scan("Patient SSN: 123456789 on file")
+    assert "[REDACTED]" not in result
+
+
+def test_multiple_phi_in_one_cell_counted_once() -> None:
+    """A cell containing both an SSN and an email is counted as one redacted value.
+
+    redacted_count tracks affected cells, not individual PHI matches within a cell.
+    Both patterns are still replaced — only the count is per-cell.
+    """
+    rows = [{"note": "SSN 123-45-6789 and email foo@example.com on file"}]
+    result, count = layer2.apply(rows)
+    assert "[REDACTED]" in result[0]["note"]
+    assert "123-45-6789" not in result[0]["note"]
+    assert "foo@example.com" not in result[0]["note"]
+    assert count == 1  # one cell, even though two PHI items were replaced

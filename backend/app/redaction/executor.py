@@ -2,12 +2,14 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 
-import pymysql
-import pymysql.cursors
+import sqlglot
+import sqlglot.expressions as exp
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import URL
 
 from app.core.crypto import decrypt_password
 from app.models import RedactionRule, TargetDatabase
-from app.redaction import layer1, layer2
+from app.redaction import layer1, layer2, layer3
 
 # Matches block comments /* ... */ and single-line comments -- ...
 _COMMENT_RE = re.compile(r"/\*.*?\*/|--[^\n]*", re.DOTALL)
@@ -23,6 +25,24 @@ _ALLOWED_FIRST_TOKENS = frozenset({"select", "with"})
 
 # Seconds to wait for a query result before giving up
 _QUERY_TIMEOUT = 30
+
+# SQLAlchemy dialect+driver strings per db_type value
+_DIALECT_DRIVER: dict[str, str] = {
+    "mysql": "mysql+pymysql",
+    "postgresql": "postgresql+psycopg",
+    "postgres": "postgresql+psycopg",
+    "mssql": "mssql+pyodbc",
+    "sqlite": "sqlite",
+}
+
+# sqlglot dialect names per db_type value
+_SQLGLOT_DIALECT: dict[str, str] = {
+    "mysql": "mysql",
+    "postgresql": "postgres",
+    "postgres": "postgres",
+    "mssql": "tsql",
+    "sqlite": "sqlite",
+}
 
 
 def _first_sql_token(sql: str) -> str:
@@ -43,51 +63,173 @@ def _is_safe_select(sql: str) -> bool:
     return not bool(_SELECT_INTO_RE.search(body))
 
 
-def _deduplicate_names(fields: list) -> list[str]:  # type: ignore[type-arg]
-    """Build column names, appending _1, _2 ... suffixes for duplicates.
+def _deduplicate_names(names: list[str]) -> list[str]:
+    """Append _1, _2 ... suffixes to duplicate column names in order.
 
-    Handles the case where a column is already named with a _N suffix that
-    would collide with a generated suffix (e.g. columns id, id_1, id).
+    Handles pre-existing _N suffixes to avoid collisions.
     """
-    names: list[str] = []
+    result: list[str] = []
     allocated: set[str] = set()
-    for f in fields:
-        base = f.name
+    for base in names:
         if base not in allocated:
             allocated.add(base)
-            names.append(base)
+            result.append(base)
         else:
             n = 1
             while f"{base}_{n}" in allocated:
                 n += 1
             candidate = f"{base}_{n}"
             allocated.add(candidate)
-            names.append(candidate)
-    return names
+            result.append(candidate)
+    return result
 
 
-def _connect(db: TargetDatabase) -> pymysql.Connection:  # type: ignore[type-arg]
-    return pymysql.connect(
-        host=db.host,
-        port=db.port,
-        user=db.username,
-        password=decrypt_password(db.password),
-        database=db.database_name,
-        connect_timeout=10,
-        read_timeout=_QUERY_TIMEOUT,
-        write_timeout=_QUERY_TIMEOUT,
-    )
+def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
+    drivername = _DIALECT_DRIVER.get(db.db_type, db.db_type)
+    connect_args: dict[str, object] = {"connect_timeout": 10}
+    if db.db_type == "mysql":
+        connect_args["read_timeout"] = _QUERY_TIMEOUT
+        connect_args["write_timeout"] = _QUERY_TIMEOUT
+
+    if db.db_type == "sqlite":
+        url: URL | str = f"sqlite:///{db.database_name}"
+    else:
+        url = URL.create(
+            drivername=drivername,
+            username=db.username,
+            password=decrypt_password(db.password),
+            host=db.host,
+            port=db.port,
+            database=db.database_name,
+        )
+    return create_engine(url, connect_args=connect_args)
 
 
-def _serialize(
-    rows: list[tuple],  # type: ignore[type-arg]
-    fields: list,  # type: ignore[type-arg]
+def _table_sources(
+    select: exp.Select,
+) -> tuple[dict[str, str], dict[str, exp.Select]]:
+    """Extract {alias: real_table} and {alias: subquery_select} from FROM/JOINs."""
+    table_aliases: dict[str, str] = {}
+    subqueries: dict[str, exp.Select] = {}
+
+    sources = []
+    from_clause = select.args.get("from_")
+    if from_clause:
+        sources.append(from_clause.this)
+    for join in select.args.get("joins") or []:
+        sources.append(join.this)
+
+    for source in sources:
+        if isinstance(source, exp.Table):
+            name = source.name.lower()
+            alias = source.alias.lower() if source.alias else name
+            table_aliases[alias] = name
+            table_aliases[name] = name
+        elif isinstance(source, exp.Subquery):
+            alias = source.alias.lower() if source.alias else None
+            inner = source.this
+            if alias and isinstance(inner, exp.Select):
+                subqueries[alias] = inner
+
+    return table_aliases, subqueries
+
+
+def _resolve_select_columns(
+    select: exp.Select,
+    ctes: dict[str, exp.Select],
+) -> list[tuple[str, dict[str, str] | None]]:
+    """Return ordered (output_name, origin) for each SELECT expression.
+
+    origin = {table, column} when statically resolvable, None otherwise.
+    Recursively resolves through CTEs and subqueries.
+    """
+    table_aliases, subqueries = _table_sources(select)
+
+    # CTEs referenced as table names resolve like subqueries
+    all_sources = {**subqueries}
+    for cte_name, cte_sel in ctes.items():
+        if cte_name not in all_sources:
+            all_sources[cte_name] = cte_sel
+
+    results: list[tuple[str, dict[str, str] | None]] = []
+
+    for expr in select.expressions:
+        if isinstance(expr, exp.Star):
+            results.append(("*", None))
+            continue
+
+        if isinstance(expr, exp.Alias):
+            output_name = expr.alias.lower()
+            inner = expr.this
+        elif isinstance(expr, exp.Column):
+            output_name = expr.name.lower()
+            inner = expr
+        else:
+            alias = getattr(expr, "alias", "")
+            results.append((alias.lower() if alias else "", None))
+            continue
+
+        if not isinstance(inner, exp.Column):
+            results.append((output_name, None))
+            continue
+
+        col_name = inner.name.lower()
+        tbl_ref = inner.table.lower() if inner.table else None
+
+        if tbl_ref and tbl_ref in all_sources:
+            sub_results = _resolve_select_columns(all_sources[tbl_ref], ctes)
+            sub_map = {n: o for n, o in sub_results if o is not None}
+            results.append((output_name, sub_map.get(col_name)))
+        elif tbl_ref:
+            real_table = table_aliases.get(tbl_ref, tbl_ref)
+            results.append((output_name, {"table": real_table, "column": col_name}))
+        else:
+            # Unqualified column — infer table when there is exactly one base table
+            sole_table = (
+                next(iter(table_aliases.values()))
+                if len(table_aliases) == 1
+                else ""
+            )
+            results.append((output_name, {"table": sole_table, "column": col_name}))
+
+    return results
+
+
+def _resolve_column_origins(
+    sql: str,
+    dialect: str = "",
+) -> list[tuple[str, dict[str, str] | None]]:
+    """Parse SQL and return ordered (output_name, origin) pairs.
+
+    Returns an empty list if the SQL cannot be parsed.
+    """
+    try:
+        parsed = sqlglot.parse_one(sql, dialect=dialect or None)
+    except sqlglot.errors.ParseError:
+        return []
+
+    if not isinstance(parsed, exp.Select):
+        return []
+
+    # CTEs are stored in the select's with_ arg
+    ctes: dict[str, exp.Select] = {}
+    with_clause = parsed.args.get("with_")
+    if with_clause:
+        for cte_expr in with_clause.expressions:
+            if cte_expr.alias and isinstance(cte_expr.this, exp.Select):
+                ctes[cte_expr.alias.lower()] = cte_expr.this
+
+    return _resolve_select_columns(parsed, ctes)
+
+
+def _serialize_rows(
+    rows: list,  # type: ignore[type-arg]
     names: list[str],
 ) -> list[dict]:  # type: ignore[type-arg]
     result = []
     for row in rows:
-        record: dict = {}
-        for i, _field in enumerate(fields):
+        record: dict[str, object] = {}
+        for i, name in enumerate(names):
             value = row[i]
             if isinstance(value, (datetime, date)):
                 value = value.isoformat()
@@ -95,7 +237,7 @@ def _serialize(
                 value = float(value)
             elif isinstance(value, (bytes, bytearray)):
                 value = value.decode("utf-8", errors="replace")
-            record[names[i]] = value
+            record[name] = value
         result.append(record)
     return result
 
@@ -109,44 +251,53 @@ def execute_and_redact(
     if _first_sql_token(sql) not in _ALLOWED_FIRST_TOKENS or not _is_safe_select(sql):
         raise ValueError("Only SELECT queries are allowed")
 
-    conn = _connect(db)
+    dialect = _SQLGLOT_DIALECT.get(db.db_type, "")
+    raw_origins = _resolve_column_origins(sql, dialect=dialect)
+    has_star = any(name == "*" for name, _ in raw_origins)
+
+    engine = _build_engine(db)
     try:
-        with conn.cursor() as cursor:
-            cursor.execute(sql)
-            result_meta = cursor._result  # type: ignore[union-attr]
-            fields = result_meta.fields if result_meta is not None else []
-
-            if not fields:
-                return {
-                    "columns": [],
-                    "rows": [],
-                    "row_count": 0,
-                    "redacted_count": 0,
-                }
-
-            names = _deduplicate_names(fields)
-
-            column_origins: dict[str, dict[str, str]] = {
-                names[i]: {
-                    "table": f.org_table or f.table or "",
-                    "column": f.org_name or f.name,
-                }
-                for i, f in enumerate(fields)
-            }
-
-            raw_rows = cursor.fetchmany(max_rows)
+        with engine.connect() as conn:
+            result = conn.execute(text(sql))
+            col_names = list(result.keys())
+            raw_rows = result.fetchmany(max_rows)
     finally:
-        conn.close()
+        engine.dispose()
 
-    rows = _serialize(raw_rows, fields, names)
-    columns = list(column_origins.keys())
+    if not col_names:
+        return {"columns": [], "rows": [], "row_count": 0, "redacted_count": 0}
 
+    deduped_names = _deduplicate_names(col_names)
+
+    if has_star:
+        # Can't do positional matching — fall back to name-only matching
+        name_origin_map = {
+            name: origin
+            for name, origin in raw_origins
+            if name != "*" and origin is not None
+        }
+        column_origins: dict[str, dict[str, str]] = {
+            n: name_origin_map.get(n, {"table": "", "column": n})
+            for n in deduped_names
+        }
+    else:
+        # Positional matching: sqlglot SELECT order matches DB result order
+        column_origins = {}
+        for i, name in enumerate(deduped_names):
+            if i < len(raw_origins):
+                _, origin = raw_origins[i]
+                column_origins[name] = origin if origin else {"table": "", "column": name}
+            else:
+                column_origins[name] = {"table": "", "column": name}
+
+    rows = _serialize_rows(raw_rows, deduped_names)
     rows, l1_count = layer1.apply(rows, column_origins, rules)
     rows, l2_count = layer2.apply(rows)
+    rows, l3_count = layer3.apply(rows)
 
     return {
-        "columns": columns,
+        "columns": deduped_names,
         "rows": rows,
         "row_count": len(rows),
-        "redacted_count": l1_count + l2_count,
+        "redacted_count": l1_count + l2_count + l3_count,
     }

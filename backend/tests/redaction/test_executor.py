@@ -77,11 +77,11 @@ def _rule(table: str, column: str, phi_type: str = "SSN") -> RedactionRule:
 
 def test_l1_ssn_redacted_by_rule(target_db: TargetDatabase) -> None:
     rules = [_rule("patients", "ssn", "SSN")]
-    result = execute_and_redact(target_db, "SELECT id, first_name, ssn FROM patients", rules)
+    result = execute_and_redact(target_db, "SELECT id, ssn FROM patients", rules)
     assert result["row_count"] == 5
     for row in result["rows"]:
         assert row["ssn"] == "[REDACTED]", f"ssn not redacted: {row}"
-        assert row["first_name"] not in ("[REDACTED]", None)
+        assert isinstance(row["id"], int)  # integer — L3 skips non-strings
     assert result["redacted_count"] == 5
 
 
@@ -93,14 +93,14 @@ def test_l1_multiple_phi_columns(target_db: TargetDatabase) -> None:
     ]
     result = execute_and_redact(
         target_db,
-        "SELECT id, ssn, email, phone, first_name FROM patients",
+        "SELECT id, ssn, email, phone FROM patients",
         rules,
     )
     for row in result["rows"]:
         assert row["ssn"] == "[REDACTED]"
         assert row["email"] == "[REDACTED]"
         assert row["phone"] == "[REDACTED]"
-        assert row["first_name"] not in ("[REDACTED]", None)
+        assert isinstance(row["id"], int)  # integer — L3 skips non-strings
     assert result["redacted_count"] == 15  # 5 rows × 3 columns
 
 
@@ -109,11 +109,11 @@ def test_l1_aliased_column_redacted(target_db: TargetDatabase) -> None:
     rules = [_rule("patients", "ssn", "SSN")]
     result = execute_and_redact(
         target_db,
-        "SELECT ssn AS patient_ssn, first_name FROM patients LIMIT 1",
+        "SELECT ssn AS patient_ssn, id FROM patients LIMIT 1",
         rules,
     )
     assert result["rows"][0]["patient_ssn"] == "[REDACTED]"
-    assert result["rows"][0]["first_name"] not in ("[REDACTED]", None)
+    assert isinstance(result["rows"][0]["id"], int)  # integer — L3 skips non-strings
 
 
 def test_l1_join_origin_tracking(target_db: TargetDatabase) -> None:
@@ -132,8 +132,9 @@ def test_l1_join_origin_tracking(target_db: TargetDatabase) -> None:
 
 
 def test_l1_no_rules_returns_raw(target_db: TargetDatabase) -> None:
+    # Use non-PHI columns — names would be caught by L3 even without rules
     result = execute_and_redact(
-        target_db, "SELECT first_name, last_name FROM patients", []
+        target_db, "SELECT id, state, member_id FROM patients", []
     )
     assert result["row_count"] == 5
     assert result["redacted_count"] == 0
@@ -212,6 +213,26 @@ def test_both_layers_combined(target_db: TargetDatabase) -> None:
 # ---------------------------------------------------------------------------
 # Edge cases
 # ---------------------------------------------------------------------------
+
+
+def test_select_star_phi_rule_redacts_via_name_fallback(target_db: TargetDatabase) -> None:
+    """SELECT * triggers has_star branch — L1 falls back to col-name-only matching."""
+    rules = [_rule("patients", "ssn")]
+    result = execute_and_redact(target_db, "SELECT * FROM patients LIMIT 1", rules)
+    assert result["rows"][0]["ssn"] == "[REDACTED]"
+
+
+def test_nested_cte_origin_tracking(target_db: TargetDatabase) -> None:
+    """Two-level CTE chain resolves origin back to patients through both levels."""
+    rules = [_rule("patients", "ssn")]
+    sql = (
+        "WITH base AS (SELECT ssn, id FROM patients), "
+        "     filtered AS (SELECT ssn, id FROM base) "
+        "SELECT ssn, id FROM filtered LIMIT 1"
+    )
+    result = execute_and_redact(target_db, sql, rules)
+    assert result["rows"][0]["ssn"] == "[REDACTED]"
+    assert isinstance(result["rows"][0]["id"], int)
 
 
 def test_max_rows_limit(target_db: TargetDatabase) -> None:

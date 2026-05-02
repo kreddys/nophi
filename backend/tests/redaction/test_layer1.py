@@ -105,3 +105,27 @@ def test_empty_rows() -> None:
     result, count = layer1.apply([], {}, [])
     assert result == []
     assert count == 0
+
+
+def test_col_name_only_fallback_matches_when_table_unknown() -> None:
+    """Origin with empty table (UNION, SELECT *, unqualified column) matches by column name only."""
+    rules = [_rule("patients", "ssn")]
+    origins = {"ssn": {"table": "", "column": "ssn"}}
+    rows = [{"ssn": "123-45-6789"}]
+    result, count = layer1.apply(rows, origins, rules)
+    assert result[0]["ssn"] == "[REDACTED]"
+    assert count == 1
+
+
+def test_known_table_mismatch_does_not_redact() -> None:
+    """When origin table is known but differs from the rule table, L1 must not redact.
+
+    L2 would still catch the value via regex — this isolates L1 exact-match behaviour.
+    The col-name-only fallback must NOT activate when a table is known.
+    """
+    rules = [_rule("patients", "ssn")]
+    origins = {"ssn": {"table": "orders", "column": "ssn"}}
+    rows = [{"ssn": "123-45-6789"}]
+    result, count = layer1.apply(rows, origins, rules)
+    assert result[0]["ssn"] == "123-45-6789"  # L1 skips — wrong table
+    assert count == 0
