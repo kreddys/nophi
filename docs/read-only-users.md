@@ -71,6 +71,25 @@ FLUSH PRIVILEGES;
 
 Replace `your_database` with the database name NOPHI will query. To restrict to a specific host instead of `%`, replace `%` with the NOPHI server's IP or hostname.
 
+**Optional — enable view definitions and stored procedure/function source (MySQL 8.0+):**
+
+Without these grants, `VIEW_DEFINITION` in `information_schema.VIEWS` and `ROUTINE_DEFINITION`
+in `information_schema.ROUTINES` are empty strings/NULL for objects the user does not own.
+`list_views` will show view names but empty definitions; `list_routines` will show routine names
+but empty bodies.
+
+```sql
+-- Run as root after the steps above:
+
+-- SHOW VIEW enables VIEW_DEFINITION for views owned by other users
+GRANT SHOW VIEW ON your_database.* TO 'nophi_ro'@'%';
+
+-- SHOW_ROUTINE enables ROUTINE_DEFINITION for routines owned by other users (MySQL 8.0.17+)
+GRANT SHOW_ROUTINE ON *.* TO 'nophi_ro'@'%';
+
+FLUSH PRIVILEGES;
+```
+
 **Verify the grants:**
 
 ```sql
@@ -122,12 +141,18 @@ GRANT VIEW DEFINITION TO nophi_ro;
 **Step 3 — Grant access to SQL Agent jobs (optional, run against `msdb`):**
 
 The `list_agent_jobs` MCP tool reads from `msdb.dbo.sysjobs`. The login must exist
-in `msdb` and belong to `SQLAgentReaderRole`.
+in `msdb` and belong to `SQLAgentReaderRole`. Additionally, grant direct `SELECT` on
+the specific tables — role-based grants alone may not propagate for cross-database
+3-part-name queries (e.g. `msdb.dbo.sysjobs` accessed from `your_database`).
 
 ```sql
 USE msdb;
 CREATE USER nophi_ro FOR LOGIN nophi_ro;
 EXEC sp_addrolemember 'SQLAgentReaderRole', 'nophi_ro';
+
+-- Direct grants ensure cross-database access works reliably
+GRANT SELECT ON dbo.sysjobs     TO nophi_ro;
+GRANT SELECT ON dbo.sysjobsteps TO nophi_ro;
 ```
 
 **Verify:**
@@ -189,15 +214,52 @@ END;
 /
 ```
 
-**Step 3 — Grant access to procedure/function source (optional):**
+**Step 2c — Grant SELECT on views (required for `list_views` to return view definitions):**
 
-The `list_routines` MCP tool reads from `ALL_SOURCE`. A DBA must grant `SELECT` on this
-view to allow `nophi_ro` to see procedure and function definitions.
+In Oracle, `ALL_VIEWS` only shows views the user has been explicitly granted access to.
+SELECT on the underlying base tables does **not** automatically expose views built on them.
+Grant SELECT on each view individually:
 
 ```sql
--- Run as SYSTEM or a DBA:
-GRANT SELECT ON SYS.ALL_SOURCE TO nophi_ro;
+GRANT SELECT ON schema_owner.your_view_name TO nophi_ro;
+-- Add one line per view that NOPHI should see in list_views
 ```
+
+**Step 2d — Create private synonyms (recommended for use with NOPHI execute_query):**
+
+In Oracle, an unqualified table reference (e.g. `SELECT * FROM patients`) resolves to the
+current user's own schema. A read-only user who does not own the tables would get
+`ORA-00942: table or view does not exist` unless synonyms are created.
+
+Run the following as `SYSTEM` or a DBA with `CREATE ANY SYNONYM` privilege:
+
+```sql
+CREATE OR REPLACE SYNONYM nophi_ro.patients        FOR schema_owner.patients;
+CREATE OR REPLACE SYNONYM nophi_ro.claims          FOR schema_owner.claims;
+CREATE OR REPLACE SYNONYM nophi_ro.free_text_notes FOR schema_owner.free_text_notes;
+-- Add one line per table that NOPHI will query
+```
+
+With synonyms in place, AI agents can write standard unqualified SQL
+(`SELECT * FROM patients`) and it will resolve correctly for `nophi_ro`.
+
+**Step 3 — Grant access to procedure/function source (optional):**
+
+The `list_routines` MCP tool reads source code from `ALL_SOURCE`. Oracle's `ALL_SOURCE`
+filters rows by object access — a user sees a routine's source only if they have the
+`EXECUTE` privilege on that routine. Granting `SELECT ON SYS.ALL_SOURCE` alone is not
+sufficient. Grant `EXECUTE` on each procedure or function whose source should appear:
+
+```sql
+-- Run as schema_owner or a DBA:
+GRANT EXECUTE ON schema_owner.your_procedure TO nophi_ro;
+GRANT EXECUTE ON schema_owner.your_function  TO nophi_ro;
+-- Add one line per routine that NOPHI should inspect
+```
+
+> **Security note**: `EXECUTE` privilege allows the grantee to call the routine but does
+> not grant any write access to the underlying tables. The NOPHI credential check does
+> not flag `EXECUTE` grants as violations.
 
 **Verify:**
 
@@ -245,7 +307,7 @@ chmod 444 /path/to/your.db
 | PostgreSQL | `GRANT SELECT ON ALL TABLES IN SCHEMA` | Use `ALTER DEFAULT PRIVILEGES` for future tables |
 | MySQL | `GRANT SELECT ON database.*` | Scope to a specific host for extra security |
 | SQL Server | `db_datareader` role | Created per-database; login lives in `master` |
-| Oracle | `GRANT SELECT ON owner.table` | No bulk schema grant without PL/SQL; user must not own any tables |
+| Oracle | `GRANT SELECT ON owner.table` (per table) | Repeat for each table; user must not own any tables |
 | SQLite | OS file permissions | No DB-level user model |
 
 ### Schema exploration (optional, enables MCP schema tools)
@@ -253,7 +315,9 @@ chmod 444 /path/to/your.db
 | Database | Additional grant | Enables |
 | :--- | :--- | :--- |
 | SQL Server | `GRANT VIEW DEFINITION TO nophi_ro` | `list_views`, `list_routines` with full source |
-| SQL Server | `SQLAgentReaderRole` in `msdb` | `list_agent_jobs` |
-| Oracle | `GRANT SELECT ON SYS.ALL_SOURCE TO nophi_ro` | `list_routines` with source code |
-| MySQL | `GRANT SHOW ROUTINE ON *.* TO nophi_ro` | `list_routines` definitions (MySQL 8.0+) |
+| SQL Server | `SQLAgentReaderRole` in `msdb` + `GRANT SELECT ON dbo.sysjobs/sysjobsteps` | `list_agent_jobs` |
+| Oracle | `GRANT SELECT ON owner.view_name TO nophi_ro` (per view) | `list_views` returns view definitions |
+| Oracle | `GRANT EXECUTE ON owner.routine TO nophi_ro` (per routine) | `list_routines` returns source code via `ALL_SOURCE` |
+| MySQL | `GRANT SHOW VIEW ON database.* TO nophi_ro` | `list_views` returns view definitions |
+| MySQL | `GRANT SHOW_ROUTINE ON *.* TO nophi_ro` | `list_routines` definitions (MySQL 8.0.17+) |
 | PostgreSQL | *(no extra grants needed)* | `pg_catalog` is readable by default |

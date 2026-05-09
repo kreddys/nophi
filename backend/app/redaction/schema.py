@@ -158,12 +158,15 @@ def list_views(db: TargetDatabase) -> list[dict]:  # type: ignore[type-arg]
             " ORDER BY TABLE_NAME",
         )
     if db.db_type in ("postgres", "postgresql"):
+        # pg_views uses pg_get_viewdef() which is available to all users regardless
+        # of ownership. information_schema.views.view_definition returns NULL for
+        # non-owners, making it unusable for read-only users.
         return _exec(
             db,
-            "SELECT table_name AS name, view_definition AS definition"
-            " FROM information_schema.views"
-            " WHERE table_schema = 'public'"
-            " ORDER BY table_name",
+            "SELECT viewname AS name, definition"
+            " FROM pg_views"
+            " WHERE schemaname = 'public'"
+            " ORDER BY viewname",
         )
     if db.db_type == "mssql":
         # sys.sql_modules has no length cap; requires VIEW DEFINITION.
@@ -384,23 +387,22 @@ def list_foreign_keys(db: TargetDatabase) -> list[dict]:  # type: ignore[type-ar
             " ORDER BY TABLE_NAME, COLUMN_NAME",
         )
     if db.db_type in ("postgres", "postgresql"):
+        # information_schema.constraint_column_usage filters by table ownership, so it
+        # returns no rows for non-owner read-only users. pg_constraint is accessible to
+        # all users and does not have this ownership filter.
         return _exec(
             db,
-            "SELECT kcu.table_name AS from_table,"
-            "       kcu.column_name AS from_column,"
-            "       ccu.table_name AS to_table,"
-            "       ccu.column_name AS to_column,"
-            "       tc.constraint_name"
-            " FROM information_schema.table_constraints tc"
-            " JOIN information_schema.key_column_usage kcu"
-            "   ON tc.constraint_name = kcu.constraint_name"
-            "  AND tc.table_schema = kcu.table_schema"
-            " JOIN information_schema.constraint_column_usage ccu"
-            "   ON ccu.constraint_name = tc.constraint_name"
-            "  AND ccu.table_schema = tc.table_schema"
-            " WHERE tc.constraint_type = 'FOREIGN KEY'"
-            "   AND tc.table_schema = 'public'"
-            " ORDER BY kcu.table_name, kcu.column_name",
+            "SELECT tc.relname AS from_table, a.attname AS from_column,"
+            "       fc.relname AS to_table, fa.attname AS to_column,"
+            "       c.conname AS constraint_name"
+            " FROM pg_constraint c"
+            " JOIN pg_class tc ON c.conrelid = tc.oid"
+            " JOIN pg_class fc ON c.confrelid = fc.oid"
+            " JOIN pg_namespace ns ON tc.relnamespace = ns.oid"
+            " JOIN pg_attribute a ON a.attrelid = tc.oid AND a.attnum = ANY(c.conkey)"
+            " JOIN pg_attribute fa ON fa.attrelid = fc.oid AND fa.attnum = ANY(c.confkey)"
+            " WHERE c.contype = 'f' AND ns.nspname = 'public'"
+            " ORDER BY tc.relname, a.attname",
         )
     if db.db_type == "mssql":
         return _exec(
