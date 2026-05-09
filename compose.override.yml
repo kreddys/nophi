@@ -155,6 +155,16 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "Nophi_test_123!"
 
+  oracle:
+    image: gvenzl/oracle-free:slim
+    restart: "no"
+    ports:
+      - "1521:1521"
+    environment:
+      ORACLE_PASSWORD: "nophi_test"
+      APP_USER: "nophi"
+      APP_USER_PASSWORD: "nophi_test"
+
 volumes:
   mysql-data:
 

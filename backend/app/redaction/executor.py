@@ -33,6 +33,7 @@ _DIALECT_DRIVER: dict[str, str] = {
     "postgres": "postgresql+psycopg",
     "mssql": "mssql+pymssql",
     "sqlite": "sqlite",
+    "oracle": "oracle+oracledb",
 }
 
 # sqlglot dialect names per db_type value
@@ -42,6 +43,7 @@ _SQLGLOT_DIALECT: dict[str, str] = {
     "postgres": "postgres",
     "mssql": "tsql",
     "sqlite": "sqlite",
+    "oracle": "oracle",
 }
 
 
@@ -91,7 +93,8 @@ def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
     if db.db_type == "mssql":
         connect_args["timeout"] = 10
         connect_args["login_timeout"] = 10
-    else:
+    elif db.db_type != "oracle":
+        # oracledb does not accept connect_timeout as a connect_arg
         connect_args["connect_timeout"] = 10
 
     if db.db_type == "mysql":
@@ -100,6 +103,15 @@ def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
 
     if db.db_type == "sqlite":
         url: URL | str = f"sqlite:///{db.database_name}"
+    elif db.db_type == "oracle":
+        url = URL.create(
+            drivername=drivername,
+            username=db.username,
+            password=decrypt_password(db.password),
+            host=db.host,
+            port=db.port,
+            query={"service_name": db.database_name},
+        )
     else:
         url = URL.create(
             drivername=drivername,

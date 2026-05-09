@@ -85,12 +85,12 @@ docker run --rm -v $(pwd):/workspace -w /workspace python:3.10-slim bash -c "pip
 
 ### Integration tests (redaction)
 
-The redaction integration tests are parameterized to run against **MySQL, PostgreSQL, and SQL Server (MSSQL)** to ensure dialect compatibility.
+The redaction integration tests are parameterized to run against **MySQL, PostgreSQL, SQL Server (MSSQL), and Oracle Database** to ensure dialect compatibility.
 
 The canonical way to run the full test suite (including all integration tests) is using the wrapper script from the project root:
 
 ```bash
-# Tears down containers, rebuilds, seeds dummy data across all 3 databases, and runs pytest inside the backend container
+# Tears down containers, rebuilds, seeds dummy data across all 4 databases, and runs pytest inside the backend container
 bash scripts/test-local.sh
 ```
 
@@ -98,19 +98,20 @@ To run them manually on your host machine without the full rebuild process:
 
 ```bash
 # 1. Ensure all database containers are running
-docker compose up -d mysql db sqlserver
+docker compose up -d mysql db sqlserver oracle
 
 # 2. Seed the dummy databases (run from backend/ directory)
 cd backend
 uv run python scripts/seed_dummy_db.py --uri "mysql+pymysql://root:nophi_test@localhost:3306/intake_db"
 uv run python scripts/seed_dummy_db.py --uri "postgresql+psycopg://postgres:VwOGtqaanB48QQ5z1N_xgfT9GTqvsKq9mTiNn5q17L0@localhost:5432/intake_db"
 uv run python scripts/seed_dummy_db.py --uri "mssql+pymssql://sa:Nophi_test_123!@localhost:1433/intake_db"
+uv run python scripts/seed_dummy_db.py --uri "oracle+oracledb://nophi:nophi_test@localhost:1521/?service_name=FREEPDB1"
 
 # 3. Run the tests
 uv run pytest tests/redaction/ -v
 ```
 
-Tests auto-skip for any database engine that is not reachable, so unit tests will still run cleanly even if some containers are offline.
+Tests auto-skip for any database engine that is not reachable (probed via `SELECT 1` or `SELECT 1 FROM DUAL` for Oracle).
 
 ## Architecture
 
@@ -122,7 +123,7 @@ FastAPI MCP Gateway (/mcp)  ←→  Governance DB (PostgreSQL)
     ├── Layer 1: Rule-based   — exact (table, column) matching via sqlglot AST
     ├── Layer 2: Regex        — SSN, credit card, phone, email, DOB patterns
     └── Layer 3: ML model     — openai/privacy-filter (runs locally, Apache 2.0)
-Target Databases (MySQL, PostgreSQL, MSSQL, SQLite)
+Target Databases (MySQL, PostgreSQL, MSSQL, Oracle, SQLite)
 ```
 
 ### Redaction Pipeline
@@ -131,7 +132,7 @@ Target Databases (MySQL, PostgreSQL, MSSQL, SQLite)
 
 1. Validates SELECT-only SQL (allowlist + `INTO OUTFILE` check)
 2. Uses **sqlglot** to statically parse the SQL AST and resolve each output column's origin to `{"table": "patients", "column": "ssn"}`, following aliases, CTEs, and subqueries
-3. Executes via **SQLAlchemy Core** (`create_engine` + `text()`) — supports MySQL, PostgreSQL, MSSQL, SQLite
+3. Executes via **SQLAlchemy Core** (`create_engine` + `text()`) — supports MySQL, PostgreSQL, MSSQL, Oracle, SQLite
 4. Runs the three layers in sequence — each layer receives the output of the previous
 
 **Layer 1** (`layer1.py`): Matches output columns against `RedactionRule` records using the sqlglot-resolved origin. When the table is known, uses exact `(table, column)` matching. When the table is unknown (UNION, `SELECT *`, functions like `UPPER()`), falls back to column-name-only matching.
@@ -147,7 +148,7 @@ The result includes `redacted_count` (total across all layers) and `redacted_by:
 Documented in `backend/tests/redaction/test_redaction_gaps.py`:
 
 - `UPPER(first_name) AS fname` — L1 misses (no column origin for functions), L2 misses (no name regex), L3 misses for single all-caps names without context
-- `LEFT(ssn, 5)` — partial PHI; L2 regex requires a complete pattern, L3 does not recognise truncated numbers
+- `SUBSTR(ssn, 1, 5)` — partial PHI; L2 regex requires a complete pattern, L3 does not recognise truncated numbers (Note: `SUBSTR` is used for MySQL/Postgres/Oracle, `SUBSTRING` for MSSQL)
 - Bare 9-digit SSN without separators (`123456789`) — not matched by L2 regex
 - The correct fix for any structural gap is to add a `RedactionRule` for the column in question
 

@@ -13,40 +13,7 @@ from app.redaction.executor import (
     execute_and_redact,
 )
 
-import os
 
-def _get_working_host() -> str:
-    import pymysql
-    for h in ["mysql", "localhost"]:
-        try:
-            conn = pymysql.connect(
-                host=h, port=3306, user="root", password="nophi_test",
-                database="intake_db", connect_timeout=1
-            )
-            conn.close()
-            return h
-        except Exception:
-            continue
-    return "localhost"
-
-MYSQL_HOST = _get_working_host()
-MYSQL_PORT = 3306
-MYSQL_USER = "root"
-MYSQL_PASSWORD = "nophi_test"
-MYSQL_DB = "intake_db"
-
-def _mysql_available() -> bool:
-    try:
-        import pymysql
-        c = pymysql.connect(
-            host=MYSQL_HOST, port=MYSQL_PORT,
-            user=MYSQL_USER, password=MYSQL_PASSWORD,
-            database=MYSQL_DB, connect_timeout=3,
-        )
-        c.close()
-        return True
-    except Exception:
-        return False
 
 
 # ---------------------------------------------------------------------------
@@ -171,28 +138,14 @@ def test_allowed_sql_does_not_raise_on_check(sql: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-pytestmark_mysql = pytest.mark.skipif(
-    not _mysql_available(),
-    reason="MySQL container not running",
-)
 
 
-@pytest.fixture
-def target_db() -> TargetDatabase:
-    return TargetDatabase(
-        id=uuid.uuid4(), name="Test MySQL",
-        host=MYSQL_HOST, port=MYSQL_PORT,
-        username=MYSQL_USER, password=encrypt_password(MYSQL_PASSWORD),
-        database_name=MYSQL_DB, db_type="mysql", is_active=True,
-    )
 
-
-@pytestmark_mysql
 def test_duplicate_column_names_deduped(target_db: TargetDatabase) -> None:
     """SELECT p.id, c.id → columns 'id' and 'id_1', both with distinct correct values."""
     result = execute_and_redact(
         target_db,
-        "SELECT p.id, c.id FROM patients p JOIN claims c ON c.patient_id = p.id WHERE c.id = 2 LIMIT 1",
+        "SELECT p.id, c.id FROM patients p JOIN claims c ON c.patient_id = p.id WHERE c.id = 2",
         [],
     )
     assert result["columns"] == ["id", "id_1"]
@@ -205,14 +158,13 @@ def test_duplicate_column_names_deduped(target_db: TargetDatabase) -> None:
     # patient_id differs from the claim id
     r2 = execute_and_redact(
         target_db,
-        "SELECT p.id, c.id FROM patients p JOIN claims c ON c.patient_id = p.id WHERE c.id = 4 LIMIT 1",
+        "SELECT p.id, c.id FROM patients p JOIN claims c ON c.patient_id = p.id WHERE c.id = 4",
         [],
     )
     assert r2["rows"][0]["id"] == 4    # patient.id = 4
     assert r2["rows"][0]["id_1"] == 4  # claim.id = 4 (same patient)
 
 
-@pytestmark_mysql
 def test_duplicate_column_l1_redacts_through_dedup(target_db: TargetDatabase) -> None:
     """Layer 1 rule for (patients, ssn) must redact both ssn and ssn_1."""
     from app.models import RedactionRule
@@ -236,7 +188,6 @@ def test_duplicate_column_l1_redacts_through_dedup(target_db: TargetDatabase) ->
     assert row["ssn_1"] == "[REDACTED]"
 
 
-@pytestmark_mysql
 def test_cte_origin_tracking_redacts_correctly(target_db: TargetDatabase) -> None:
     """Layer 1 must follow org_table through a CTE."""
     from app.models import RedactionRule
@@ -250,7 +201,7 @@ def test_cte_origin_tracking_redacts_correctly(target_db: TargetDatabase) -> Non
     ]
     result = execute_and_redact(
         target_db,
-        "WITH cte AS (SELECT ssn, id FROM patients) SELECT * FROM cte LIMIT 3",
+        "WITH cte AS (SELECT ssn, id FROM patients) SELECT * FROM cte WHERE id <= 3",
         rules,
     )
     for row in result["rows"]:
@@ -258,7 +209,6 @@ def test_cte_origin_tracking_redacts_correctly(target_db: TargetDatabase) -> Non
         assert isinstance(row["id"], int)  # integer — L3 skips non-strings
 
 
-@pytestmark_mysql
 def test_subquery_origin_tracking_redacts_correctly(target_db: TargetDatabase) -> None:
     """Layer 1 must follow org_table through a derived table subquery."""
     from app.models import RedactionRule
@@ -272,7 +222,7 @@ def test_subquery_origin_tracking_redacts_correctly(target_db: TargetDatabase) -
     ]
     result = execute_and_redact(
         target_db,
-        "SELECT * FROM (SELECT ssn, id FROM patients) t LIMIT 3",
+        "SELECT * FROM (SELECT ssn, id FROM patients) t WHERE id <= 3",
         rules,
     )
     for row in result["rows"]:
@@ -280,12 +230,11 @@ def test_subquery_origin_tracking_redacts_correctly(target_db: TargetDatabase) -
         assert isinstance(row["id"], int)  # integer — L3 skips non-strings
 
 
-@pytestmark_mysql
 def test_select_with_comment_prefix_executes(target_db: TargetDatabase) -> None:
     """A legitimate comment before SELECT must not be blocked."""
     result = execute_and_redact(
         target_db,
-        "/* read audit */ SELECT id, first_name FROM patients LIMIT 1",
+        "/* read audit */ SELECT id, first_name FROM patients WHERE id = 1",
         [],
     )
     assert result["row_count"] == 1

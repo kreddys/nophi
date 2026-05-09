@@ -13,69 +13,7 @@ from app.core.crypto import encrypt_password
 from app.models import RedactionRule, TargetDatabase
 from app.redaction.executor import execute_and_redact, _build_engine
 
-DATABASES = {
-    "mysql": {
-        "db_type": "mysql",
-        "name": "Test MySQL",
-        "host": os.getenv("TEST_MYSQL_HOST", "mysql"),
-        "port": int(os.getenv("TEST_MYSQL_PORT", 3306)),
-        "username": "root",
-        "password": "nophi_test",
-        "database_name": "intake_db",
-    },
-    "postgres": {
-        "db_type": "postgresql",
-        "name": "Test PostgreSQL",
-        "host": os.getenv("TEST_POSTGRES_HOST", "db"),
-        "port": int(os.getenv("TEST_POSTGRES_PORT", 5432)),
-        "username": "postgres",
-        "password": "VwOGtqaanB48QQ5z1N_xgfT9GTqvsKq9mTiNn5q17L0",
-        "database_name": "intake_db",
-    },
-    "mssql": {
-        "db_type": "mssql",
-        "name": "Test SQL Server",
-        "host": os.getenv("TEST_MSSQL_HOST", "sqlserver"),
-        "port": int(os.getenv("TEST_MSSQL_PORT", 1433)),
-        "username": "sa",
-        "password": "Nophi_test_123!",
-        "database_name": "intake_db",
-    },
-}
 
-def _get_working_host(db_config: dict[str, object]) -> str | None:
-    for host in [db_config["host"], "localhost"]:
-        target_db = TargetDatabase(
-            id=uuid.uuid4(),
-            password=encrypt_password(str(db_config["password"])),
-            **{k: v for k, v in db_config.items() if k not in ("password", "host")}
-        )
-        target_db.host = str(host)
-        engine = _build_engine(target_db)
-        try:
-            with engine.connect() as conn:
-                conn.execute(text("SELECT 1"))
-            return str(host)
-        except Exception:
-            pass
-        finally:
-            engine.dispose()
-    return None
-
-@pytest.fixture(params=list(DATABASES.values()), ids=list(DATABASES.keys()))
-def target_db(request: pytest.FixtureRequest) -> TargetDatabase:
-    db_config = request.param
-    working_host = _get_working_host(db_config)
-    if not working_host:
-        pytest.skip(f"Database {db_config['db_type']} not available")
-
-    return TargetDatabase(
-        id=uuid.uuid4(),
-        password=encrypt_password(str(db_config["password"])),
-        **{k: v for k, v in db_config.items() if k not in ("password", "host")},
-        host=working_host,
-        is_active=True
-    )
 
 
 def _rule(table: str, column: str, phi_type: str = "SSN") -> RedactionRule:

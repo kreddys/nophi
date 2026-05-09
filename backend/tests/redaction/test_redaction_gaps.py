@@ -17,56 +17,7 @@ from app.core.crypto import encrypt_password
 from app.models import RedactionRule, TargetDatabase
 from app.redaction.executor import execute_and_redact
 
-import os
 
-def _get_working_host() -> str:
-    import pymysql
-    for h in ["mysql", "localhost"]:
-        try:
-            conn = pymysql.connect(
-                host=h, port=3306, user="root", password="nophi_test",
-                database="intake_db", connect_timeout=1
-            )
-            conn.close()
-            return h
-        except Exception:
-            continue
-    return "localhost"
-
-MYSQL_HOST = _get_working_host()
-MYSQL_PORT = 3306
-MYSQL_USER = "root"
-MYSQL_PASSWORD = "nophi_test"
-MYSQL_DB = "intake_db"
-
-def _mysql_available() -> bool:
-    try:
-        import pymysql
-        conn = pymysql.connect(
-            host=MYSQL_HOST, port=MYSQL_PORT,
-            user=MYSQL_USER, password=MYSQL_PASSWORD,
-            database=MYSQL_DB, connect_timeout=3,
-        )
-        conn.close()
-        return True
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(
-    not _mysql_available(),
-    reason="MySQL container not running — start with: docker compose up -d mysql",
-)
-
-
-@pytest.fixture
-def target_db() -> TargetDatabase:
-    return TargetDatabase(
-        id=uuid.uuid4(), name="Test MySQL",
-        host=MYSQL_HOST, port=MYSQL_PORT,
-        username=MYSQL_USER, password=encrypt_password(MYSQL_PASSWORD),
-        database_name=MYSQL_DB, db_type="mysql", is_active=True,
-    )
 
 
 def _rule(table: str, column: str, phi_type: str = "SSN") -> RedactionRule:
@@ -87,7 +38,7 @@ def test_baseline_plain_ssn_redacted(target_db: TargetDatabase) -> None:
     rules = [_rule("patients", "ssn")]
     result = execute_and_redact(
         target_db,
-        "SELECT ssn AS social_security FROM patients LIMIT 1",
+        "SELECT ssn AS social_security FROM patients WHERE id = 1",
         rules,
     )
     assert result["rows"][0]["social_security"] == "[REDACTED]"
@@ -111,7 +62,7 @@ def test_upper_ssn_same_alias_caught_by_col_name_fallback(
     rules = [_rule("patients", "ssn")]
     result = execute_and_redact(
         target_db,
-        "SELECT UPPER(ssn) AS ssn FROM patients LIMIT 1",
+        "SELECT UPPER(ssn) AS ssn FROM patients WHERE id = 1",
         rules,
     )
     assert result["rows"][0]["ssn"] == "[REDACTED]"
@@ -129,7 +80,7 @@ def test_upper_ssn_different_alias_l2_catches_pattern(
     rules = [_rule("patients", "ssn")]
     result = execute_and_redact(
         target_db,
-        "SELECT UPPER(ssn) AS social FROM patients LIMIT 1",
+        "SELECT UPPER(ssn) AS social FROM patients WHERE id = 1",
         rules,
     )
     # L2 catches — value is redacted, but only because of regex match
@@ -147,7 +98,7 @@ def test_upper_first_name_different_alias_leaks(target_db: TargetDatabase) -> No
     rules = [_rule("patients", "first_name", "NAME")]
     result = execute_and_redact(
         target_db,
-        "SELECT UPPER(first_name) AS fname FROM patients LIMIT 1",
+        "SELECT UPPER(first_name) AS fname FROM patients WHERE id = 1",
         rules,
     )
     # PHI leaks — the value is NOT redacted
@@ -168,7 +119,7 @@ def test_concat_full_name_caught_by_l3(target_db: TargetDatabase) -> None:
     ]
     result = execute_and_redact(
         target_db,
-        "SELECT CONCAT(first_name, ' ', last_name) AS full_name FROM patients LIMIT 1",
+        "SELECT CONCAT(first_name, ' ', last_name) AS full_name FROM patients WHERE id = 1",
         rules,
     )
     assert "[REDACTED]" in result["rows"][0]["full_name"]
@@ -185,7 +136,7 @@ def test_coalesce_ssn_same_alias_caught(target_db: TargetDatabase) -> None:
     rules = [_rule("patients", "ssn")]
     result = execute_and_redact(
         target_db,
-        "SELECT COALESCE(ssn, 'N/A') AS ssn FROM patients LIMIT 1",
+        "SELECT COALESCE(ssn, 'N/A') AS ssn FROM patients WHERE id = 1",
         rules,
     )
     assert result["rows"][0]["ssn"] == "[REDACTED]"
@@ -207,7 +158,7 @@ def test_cte_chain_ssn_l2_catches_but_l1_misses(target_db: TargetDatabase) -> No
     because the column rule was applied.  A non-patterned PHI value would leak.
     """
     rules = [_rule("patients", "ssn")]
-    sql = "WITH cte AS (SELECT ssn FROM patients) SELECT ssn FROM cte LIMIT 1"
+    sql = "WITH cte AS (SELECT ssn, id FROM patients) SELECT ssn FROM cte WHERE id = 1"
     result = execute_and_redact(target_db, sql, rules)
     # Redacted — but only by Layer 2 regex, not Layer 1 rule
     assert result["rows"][0]["ssn"] == "[REDACTED]"
@@ -226,7 +177,7 @@ def test_cte_chain_first_name_caught_by_l3(target_db: TargetDatabase) -> None:
     real queries usually provides enough signal for the model.
     """
     rules = [_rule("patients", "first_name", "NAME")]
-    sql = "WITH cte AS (SELECT first_name FROM patients) SELECT first_name FROM cte LIMIT 1"
+    sql = "WITH cte AS (SELECT first_name, id FROM patients) SELECT first_name FROM cte WHERE id = 1"
     result = execute_and_redact(target_db, sql, rules)
     assert "[REDACTED]" in result["rows"][0]["first_name"]
     assert "Alice" not in result["rows"][0]["first_name"]
@@ -269,7 +220,7 @@ def test_case_when_ssn_l2_catches(target_db: TargetDatabase) -> None:
     rules = [_rule("patients", "ssn")]
     result = execute_and_redact(
         target_db,
-        "SELECT CASE WHEN 1=1 THEN ssn ELSE 'N/A' END AS result FROM patients LIMIT 1",
+        "SELECT CASE WHEN 1=1 THEN ssn ELSE 'N/A' END AS result FROM patients WHERE id = 1",
         rules,
     )
     assert result["rows"][0]["result"] == "[REDACTED]"
@@ -281,18 +232,21 @@ def test_case_when_ssn_l2_catches(target_db: TargetDatabase) -> None:
 
 
 def test_substr_partial_ssn_leaks_all_layers(target_db: TargetDatabase) -> None:
-    """LEFT(ssn, 5) — PARTIAL LEAK: value is not cleanly redacted.
+    """SUBSTR/SUBSTRING(ssn, 1, 5) — PARTIAL LEAK: value is not cleanly redacted.
 
-    L1 misses: no column origin for LEFT().
+    L1 misses: no column origin for the function call.
     L2 misses: '123-4' does not match the full SSN regex (needs ddd-dd-dddd).
     L3 may flag a token within the fragment and partially rewrite the value,
     but the result is not a clean [REDACTED] — residual characters can remain.
     Partial identifiers can only be fully protected by not selecting them.
     """
+    # SQL Server uses SUBSTRING, others use SUBSTR
+    func = "SUBSTRING" if target_db.db_type == "mssql" else "SUBSTR"
+    
     rules = [_rule("patients", "ssn")]
     result = execute_and_redact(
         target_db,
-        "SELECT LEFT(ssn, 5) AS partial_ssn FROM patients LIMIT 1",
+        f"SELECT {func}(ssn, 1, 5) AS partial_ssn FROM patients WHERE id = 1",
         rules,
     )
     # Value is not cleanly redacted — the fragment is still (at least partially) visible
