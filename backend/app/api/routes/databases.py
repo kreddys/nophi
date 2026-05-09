@@ -5,6 +5,8 @@ from fastapi import APIRouter, HTTPException
 from sqlmodel import col, func, select
 
 from app.api.deps import CurrentUser, SessionDep
+from app.core import credential_check
+from app.core.config import settings
 from app.core.crypto import encrypt_password
 from app.models import (
     Message,
@@ -14,6 +16,9 @@ from app.models import (
     TargetDatabasesPublic,
     TargetDatabaseUpdate,
 )
+
+# Fields whose change warrants re-running the readonly check on update
+_CREDENTIAL_FIELDS = frozenset({"host", "port", "username", "password", "database_name", "db_type"})
 
 router = APIRouter(prefix="/databases", tags=["databases"])
 
@@ -51,6 +56,10 @@ def create_database(
     data = db_in.model_dump()
     data["password"] = encrypt_password(data["password"])
     db = TargetDatabase.model_validate(data)
+
+    if settings.ENFORCE_DB_READONLY_CHECK:
+        _run_readonly_check(db)
+
     session.add(db)
     session.commit()
     session.refresh(db)
@@ -71,7 +80,12 @@ def update_database(
     update_data = db_in.model_dump(exclude_unset=True)
     if "password" in update_data and update_data["password"]:
         update_data["password"] = encrypt_password(update_data["password"])
+    credentials_changed = bool(set(update_data) & _CREDENTIAL_FIELDS)
     db.sqlmodel_update(update_data)
+
+    if settings.ENFORCE_DB_READONLY_CHECK and credentials_changed:
+        _run_readonly_check(db)
+
     session.add(db)
     session.commit()
     session.refresh(db)
@@ -88,3 +102,24 @@ def delete_database(
     session.delete(db)
     session.commit()
     return Message(message="Database deleted successfully")
+
+
+def _run_readonly_check(db: TargetDatabase) -> None:
+    """Run the readonly credential check and raise HTTP 400 on any violation."""
+    try:
+        violations = credential_check.check_readonly(db)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not connect to database to verify credentials: {exc}",
+        ) from exc
+
+    if violations:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Credentials have write-level privileges which are not permitted. "
+                f"Violations: {', '.join(violations)}. "
+                "Register a read-only database user instead."
+            ),
+        )

@@ -83,33 +83,22 @@ Must update `uv.lock` before Docker build:
 docker run --rm -v $(pwd):/workspace -w /workspace python:3.10-slim bash -c "pip install uv -q && uv lock"
 ```
 
-### Integration tests (redaction)
+### Running the full test suite
 
-The redaction integration tests are parameterized to run against **MySQL, PostgreSQL, SQL Server (MSSQL), and Oracle Database** to ensure dialect compatibility.
-
-The canonical way to run the full test suite (including all integration tests) is using the wrapper script from the project root:
+**Always use the wrapper script from the project root.** It tears down any stale containers, rebuilds everything from scratch, seeds dummy data across all 4 target databases, and runs pytest inside the backend container:
 
 ```bash
-# Tears down containers, rebuilds, seeds dummy data across all 4 databases, and runs pytest inside the backend container
 bash scripts/test-local.sh
 ```
 
-To run them manually on your host machine without the full rebuild process:
+Do NOT run integration tests any other way. Running `uv run pytest` directly from the host machine skips the Docker rebuild and may use stale seed data (missing views, functions, or schema changes added since the last seed). The only exception is pure unit tests that don't touch any database — those can be run locally:
 
 ```bash
-# 1. Ensure all database containers are running
-docker compose up -d mysql db sqlserver oracle
-
-# 2. Seed the dummy databases (run from backend/ directory)
-cd backend
-uv run python scripts/seed_dummy_db.py --uri "mysql+pymysql://root:nophi_test@localhost:3306/intake_db"
-uv run python scripts/seed_dummy_db.py --uri "postgresql+psycopg://postgres:VwOGtqaanB48QQ5z1N_xgfT9GTqvsKq9mTiNn5q17L0@localhost:5432/intake_db"
-uv run python scripts/seed_dummy_db.py --uri "mssql+pymssql://sa:Nophi_test_123!@localhost:1433/intake_db"
-uv run python scripts/seed_dummy_db.py --uri "oracle+oracledb://nophi:nophi_test@localhost:1521/?service_name=FREEPDB1"
-
-# 3. Run the tests
-uv run pytest tests/redaction/ -v
+# Unit tests only (no database required) — run from backend/ directory
+cd backend && uv run pytest tests/core/ tests/redaction/test_select_enforcement.py tests/redaction/test_layer1.py tests/redaction/test_layer2.py tests/redaction/test_layer3.py tests/redaction/test_executor_internals.py -v
 ```
+
+The integration tests (`test_executor.py`, `test_redaction_gaps.py`, `test_schema_tools.py`, `test_credential_check_integration.py`) require the seeded target databases and must go through `scripts/test-local.sh`.
 
 Tests auto-skip for any database engine that is not reachable (probed via `SELECT 1` or `SELECT 1 FROM DUAL` for Oracle).
 
@@ -130,7 +119,7 @@ Target Databases (MySQL, PostgreSQL, MSSQL, Oracle, SQLite)
 
 `execute_and_redact()` in `executor.py` is the single entry point. It:
 
-1. Validates SELECT-only SQL (allowlist + `INTO OUTFILE` check)
+1. Validates SELECT-only SQL (allowlist + blocks any `INTO` clause — covers OUTFILE/DUMPFILE and MSSQL `SELECT INTO #temp`)
 2. Uses **sqlglot** to statically parse the SQL AST and resolve each output column's origin to `{"table": "patients", "column": "ssn"}`, following aliases, CTEs, and subqueries
 3. Executes via **SQLAlchemy Core** (`create_engine` + `text()`) — supports MySQL, PostgreSQL, MSSQL, Oracle, SQLite
 4. Runs the three layers in sequence — each layer receives the output of the previous

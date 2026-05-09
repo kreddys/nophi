@@ -50,16 +50,21 @@ def test_first_sql_token(sql: str, expected: str) -> None:
     "sql,safe",
     [
         ("SELECT * FROM patients", True),
+        # OUTFILE / DUMPFILE
         ("SELECT * FROM patients INTO OUTFILE '/tmp/x.csv'", False),
         ("SELECT ssn FROM patients INTO DUMPFILE '/tmp/x'", False),
+        # MSSQL SELECT INTO temp table
+        ("SELECT id INTO #temp FROM patients", False),
+        ("SELECT id INTO ##global_temp FROM patients", False),
         # INTO clause inside a comment must not fool the check
         ("/* INTO OUTFILE */ SELECT * FROM patients", True),
         # Case-insensitive
         ("SELECT * FROM patients into outfile '/x'", False),
-        # INTO OUTFILE inside a string literal must NOT block (false positive fix)
+        # INTO inside a string literal must NOT block (false positive fix)
         ("SELECT * FROM patients WHERE note = 'INTO OUTFILE /x'", True),
         ("SELECT * FROM patients WHERE note = \"INTO DUMPFILE /x\"", True),
-        # Real INTO OUTFILE after a string literal must still block
+        ("SELECT * FROM patients WHERE note = 'SELECT id INTO #temp'", True),
+        # Real INTO after a string literal must still block
         ("SELECT * FROM patients WHERE note = 'x' INTO OUTFILE '/y'", False),
     ],
 )
@@ -93,10 +98,12 @@ def test_is_safe_select(sql: str, safe: bool) -> None:
         "/*!50700 DROP TABLE patients */",
         "/*!32302 DELETE FROM patients */",
         "/*!50700 INSERT INTO patients VALUES(1) */",
-        # --- SELECT INTO OUTFILE ---
+        # --- SELECT INTO (all forms) ---
         "SELECT * FROM patients INTO OUTFILE '/tmp/leak.csv'",
         "SELECT ssn FROM patients INTO DUMPFILE '/tmp/leak.txt'",
         "/* audit */ SELECT * FROM patients INTO OUTFILE '/tmp/x'",
+        "SELECT id INTO #temp FROM patients",
+        "SELECT id INTO ##global_temp FROM patients",
         # --- Anything unknown is rejected by default (allowlist benefit) ---
         "EXEC sp_something",
         "HANDLER patients OPEN",

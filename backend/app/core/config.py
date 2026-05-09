@@ -98,6 +98,19 @@ class Settings(BaseSettings):
 
     DB_ENCRYPTION_KEY: str
 
+    # When true, the /databases create and update endpoints verify that the
+    # supplied credentials only have SELECT access on the target database.
+    # Set to false (default) to skip the check in environments where the DB
+    # is not reachable from the NOPHI host at registration time.
+    ENFORCE_DB_READONLY_CHECK: bool = False
+
+    # When true, the /rules create and update endpoints verify that the
+    # table_name and column_name specified in a RedactionRule actually exist
+    # on the target database. Set to false (default) to allow pre-registering
+    # rules for tables that don't exist yet, or in CI where the target DB is
+    # not reachable.
+    ENFORCE_RULE_SCHEMA_CHECK: bool = False
+
     @field_validator("DB_ENCRYPTION_KEY")
     @classmethod
     def _validate_fernet_key(cls, v: str) -> str:

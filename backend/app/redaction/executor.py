@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import sqlglot
 import sqlglot.expressions as exp
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import URL
 
 from app.core.crypto import decrypt_password
@@ -15,8 +15,9 @@ from app.redaction import layer1, layer2, layer3
 _COMMENT_RE = re.compile(r"/\*.*?\*/|--[^\n]*", re.DOTALL)
 # Matches single- and double-quoted string literals (handles \' and \" escapes)
 _STRING_LITERAL_RE = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"", re.DOTALL)
-# SELECT ... INTO OUTFILE/DUMPFILE writes data to the filesystem
-_SELECT_INTO_RE = re.compile(r"\binto\s+(outfile|dumpfile)\b", re.IGNORECASE)
+# Any INTO clause in a SELECT is unsafe: OUTFILE/DUMPFILE write to filesystem,
+# and SELECT INTO #temp / SELECT INTO :var create side-effects or exfiltrate data.
+_SELECT_INTO_RE = re.compile(r"\binto\b", re.IGNORECASE)
 
 # Allowlist: only these first tokens are permitted. Everything else — including
 # unknown future SQL keywords, conditional comments that strip to "", or any
@@ -55,10 +56,12 @@ def _first_sql_token(sql: str) -> str:
 
 
 def _is_safe_select(sql: str) -> bool:
-    """Return False if the SQL contains an INTO OUTFILE/DUMPFILE clause.
+    """Return False if the SQL contains any INTO clause.
 
-    Strips comments and string literals first to avoid false positives from
-    WHERE conditions like: WHERE note = 'INTO OUTFILE /x'
+    Blocks OUTFILE/DUMPFILE (filesystem writes), SELECT INTO #temp (MSSQL temp
+    tables), and SELECT INTO :var (PL/SQL variable assignment). Strips comments
+    and string literals first to avoid false positives from literals like
+    WHERE note = 'SELECT INTO outfile /x'.
     """
     body = _COMMENT_RE.sub("", sql)
     body = _STRING_LITERAL_RE.sub("''", body)
@@ -89,7 +92,7 @@ def _deduplicate_names(names: list[str]) -> list[str]:
 def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
     drivername = _DIALECT_DRIVER.get(db.db_type, db.db_type)
     connect_args: dict[str, object] = {}
-    
+
     if db.db_type == "mssql":
         connect_args["timeout"] = 10
         connect_args["login_timeout"] = 10
@@ -100,6 +103,10 @@ def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
     if db.db_type == "mysql":
         connect_args["read_timeout"] = _QUERY_TIMEOUT
         connect_args["write_timeout"] = _QUERY_TIMEOUT
+
+    if db.db_type in ("postgres", "postgresql"):
+        # connect_timeout (above) covers the handshake; statement_timeout covers query execution
+        connect_args["options"] = f"-c statement_timeout={_QUERY_TIMEOUT * 1000}"
 
     if db.db_type == "sqlite":
         url: URL | str = f"sqlite:///{db.database_name}"
@@ -121,7 +128,14 @@ def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
             port=db.port,
             database=db.database_name,
         )
-    return create_engine(url, connect_args=connect_args)
+    engine = create_engine(url, connect_args=connect_args)
+
+    if db.db_type == "oracle":
+        @event.listens_for(engine, "connect")
+        def _set_oracle_timeout(dbapi_conn, _record):  # type: ignore[no-untyped-def]
+            dbapi_conn.callTimeout = _QUERY_TIMEOUT * 1000
+
+    return engine
 
 
 def _table_sources(
