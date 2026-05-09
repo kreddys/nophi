@@ -85,14 +85,32 @@ docker run --rm -v $(pwd):/workspace -w /workspace python:3.10-slim bash -c "pip
 
 ### Integration tests (redaction)
 
-The redaction integration tests require a MySQL container with test fixture data:
+The redaction integration tests are parameterized to run against **MySQL, PostgreSQL, and SQL Server (MSSQL)** to ensure dialect compatibility.
+
+The canonical way to run the full test suite (including all integration tests) is using the wrapper script from the project root:
 
 ```bash
-docker compose up -d mysql   # starts the test MySQL instance
-cd backend && uv run pytest tests/redaction/ -v
+# Tears down containers, rebuilds, seeds dummy data across all 3 databases, and runs pytest inside the backend container
+bash scripts/test-local.sh
 ```
 
-Tests auto-skip when MySQL is not reachable, so the unit tests always run cleanly without it.
+To run them manually on your host machine without the full rebuild process:
+
+```bash
+# 1. Ensure all database containers are running
+docker compose up -d mysql db sqlserver
+
+# 2. Seed the dummy databases (run from backend/ directory)
+cd backend
+uv run python scripts/seed_dummy_db.py --uri "mysql+pymysql://root:nophi_test@localhost:3306/intake_db"
+uv run python scripts/seed_dummy_db.py --uri "postgresql+psycopg://postgres:VwOGtqaanB48QQ5z1N_xgfT9GTqvsKq9mTiNn5q17L0@localhost:5432/intake_db"
+uv run python scripts/seed_dummy_db.py --uri "mssql+pymssql://sa:Nophi_test_123!@localhost:1433/intake_db"
+
+# 3. Run the tests
+uv run pytest tests/redaction/ -v
+```
+
+Tests auto-skip for any database engine that is not reachable, so unit tests will still run cleanly even if some containers are offline.
 
 ## Architecture
 
