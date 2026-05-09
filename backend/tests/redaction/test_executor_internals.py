@@ -122,6 +122,88 @@ def test_build_engine_mysql_includes_read_write_timeouts() -> None:
 
 
 # ---------------------------------------------------------------------------
+# _build_engine — windows_integrated auth
+# ---------------------------------------------------------------------------
+
+
+def test_build_engine_windows_integrated_uses_trusted_connection() -> None:
+    """URL must use trusted_connection=yes with no username/password."""
+    db = TargetDatabase(
+        id=uuid.uuid4(), name="x", host="sqlserver.corp", port=1433,
+        database_name="intake_db", db_type="mssql",
+        auth_type="windows_integrated", username=None, password=None,
+        is_active=True,
+    )
+    with patch("app.redaction.executor.create_engine") as mock_create:
+        mock_create.return_value = MagicMock()
+        _build_engine(db)
+
+    url = mock_create.call_args.args[0]
+    assert url.drivername == "mssql+pymssql"
+    assert url.host == "sqlserver.corp"
+    assert url.database == "intake_db"
+    assert url.username is None
+    assert url.password is None
+    assert dict(url.query).get("trusted_connection") == "yes"
+
+
+def test_build_engine_windows_integrated_connect_args() -> None:
+    """connect_args must include timeout and login_timeout, no extra keys."""
+    db = TargetDatabase(
+        id=uuid.uuid4(), name="x", host="sqlserver.corp", port=1433,
+        database_name="intake_db", db_type="mssql",
+        auth_type="windows_integrated", username=None, password=None,
+        is_active=True,
+    )
+    with patch("app.redaction.executor.create_engine") as mock_create:
+        mock_create.return_value = MagicMock()
+        _build_engine(db)
+
+    connect_args = mock_create.call_args.kwargs["connect_args"]
+    assert connect_args["timeout"] == 10
+    assert connect_args["login_timeout"] == 10
+    # No credentials in connect_args — trusted_connection is in the URL query string
+    assert "user" not in connect_args
+    assert "password" not in connect_args
+
+
+def test_build_engine_windows_integrated_rejects_non_mssql() -> None:
+    """Windows Integrated Auth on a non-MSSQL engine must raise ValueError."""
+    for bad_db_type in ("postgresql", "mysql", "oracle", "sqlite"):
+        db = TargetDatabase(
+            id=uuid.uuid4(), name="x", host="host", port=5432,
+            database_name="db", db_type=bad_db_type,
+            auth_type="windows_integrated", username=None, password=None,
+            is_active=True,
+        )
+        try:
+            _build_engine(db)
+        except ValueError as exc:
+            assert "mssql" in str(exc).lower(), f"Expected mssql mention in error, got: {exc}"
+        else:
+            raise AssertionError(f"Expected ValueError for db_type={bad_db_type!r}")
+
+
+def test_build_engine_stored_auth_still_uses_credentials() -> None:
+    """auth_type='stored' must still pass username and decrypted password to URL."""
+    db = TargetDatabase(
+        id=uuid.uuid4(), name="x", host="sqlserver.corp", port=1433,
+        database_name="intake_db", db_type="mssql",
+        auth_type="stored",
+        username="nophi_ro", password=encrypt_password("s3cr3t"),
+        is_active=True,
+    )
+    with patch("app.redaction.executor.create_engine") as mock_create:
+        mock_create.return_value = MagicMock()
+        _build_engine(db)
+
+    url = mock_create.call_args.args[0]
+    assert url.username == "nophi_ro"
+    assert url.password is not None
+    assert "trusted_connection" not in dict(url.query)
+
+
+# ---------------------------------------------------------------------------
 # cursor._result None guard — empty result set
 # ---------------------------------------------------------------------------
 

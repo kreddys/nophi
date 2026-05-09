@@ -18,7 +18,7 @@ from app.models import (
 )
 
 # Fields whose change warrants re-running the readonly check on update
-_CREDENTIAL_FIELDS = frozenset({"host", "port", "username", "password", "database_name", "db_type"})
+_CREDENTIAL_FIELDS = frozenset({"host", "port", "username", "password", "database_name", "db_type", "auth_type"})
 
 router = APIRouter(prefix="/databases", tags=["databases"])
 
@@ -53,11 +53,16 @@ def read_database(
 def create_database(
     *, session: SessionDep, _current_user: CurrentUser, db_in: TargetDatabaseCreate
 ) -> Any:
+    auth_type = db_in.auth_type or "stored"
+    if auth_type == "stored" and not db_in.password:
+        raise HTTPException(status_code=422, detail="Password is required for stored credentials")
+
     data = db_in.model_dump()
-    data["password"] = encrypt_password(data["password"])
+    if data.get("password"):
+        data["password"] = encrypt_password(data["password"])
     db = TargetDatabase.model_validate(data)
 
-    if settings.ENFORCE_DB_READONLY_CHECK:
+    if settings.ENFORCE_DB_READONLY_CHECK and auth_type != "windows_integrated":
         _run_readonly_check(db)
 
     session.add(db)
@@ -78,12 +83,16 @@ def update_database(
     if not db:
         raise HTTPException(status_code=404, detail="Database not found")
     update_data = db_in.model_dump(exclude_unset=True)
-    if "password" in update_data and update_data["password"]:
-        update_data["password"] = encrypt_password(update_data["password"])
+    if "password" in update_data:
+        if update_data["password"]:
+            update_data["password"] = encrypt_password(update_data["password"])
+        else:
+            del update_data["password"]  # empty string = "leave unchanged"
     credentials_changed = bool(set(update_data) & _CREDENTIAL_FIELDS)
     db.sqlmodel_update(update_data)
 
-    if settings.ENFORCE_DB_READONLY_CHECK and credentials_changed:
+    auth_type = db.auth_type or "stored"
+    if settings.ENFORCE_DB_READONLY_CHECK and credentials_changed and auth_type != "windows_integrated":
         _run_readonly_check(db)
 
     session.add(db)

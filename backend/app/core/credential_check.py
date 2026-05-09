@@ -37,6 +37,8 @@ def check_readonly(db: TargetDatabase) -> list[str]:
     Raises on connection failure so the caller can surface it as an error.
     Returns [] for unsupported/skip db_types without raising.
     """
+    if (db.auth_type or "stored") == "windows_integrated":
+        return []
     if db.db_type in _SKIP_DB_TYPES:
         return []
     if db.db_type not in _SUPPORTED_DB_TYPES:

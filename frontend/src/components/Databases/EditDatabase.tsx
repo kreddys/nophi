@@ -26,15 +26,23 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { LoadingButton } from "@/components/ui/loading-button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import useCustomToast from "@/hooks/useCustomToast"
 import { handleError } from "@/utils"
 
 const formSchema = z.object({
   name: z.string().min(1).optional(),
+  auth_type: z.string().optional(),
   host: z.string().min(1).optional(),
   port: z.number().int().min(1).max(65535).optional(),
   database_name: z.string().min(1).optional(),
-  username: z.string().min(1).optional(),
+  username: z.string().optional(),
   password: z.string().optional(),
   description: z.string().optional(),
 })
@@ -51,18 +59,26 @@ const EditDatabase = ({ db, onSuccess }: EditDatabaseProps) => {
   const queryClient = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
 
+  const currentAuthType =
+    (db as TargetDatabasePublic & { auth_type?: string }).auth_type ?? "stored"
+
   const form = useForm<FormData>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       name: db.name,
+      auth_type: currentAuthType,
       host: db.host,
       port: db.port,
       database_name: db.database_name,
-      username: db.username,
+      username: db.username ?? "",
       description: db.description ?? "",
       password: "",
     },
   })
+
+  const authType = form.watch("auth_type") ?? currentAuthType
+  const isMssql = db.db_type === "mssql"
+  const needsCredentials = authType === "stored"
 
   const mutation = useMutation({
     mutationFn: (data: FormData) =>
@@ -151,36 +167,70 @@ const EditDatabase = ({ db, onSuccess }: EditDatabaseProps) => {
                     </FormItem>
                   )}
                 />
-                <FormField
-                  control={form.control}
-                  name="username"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Username</FormLabel>
-                      <FormControl>
-                        <Input {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="password"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Password</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="password"
-                          placeholder="Leave blank to keep current"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                {isMssql && (
+                  <FormField
+                    control={form.control}
+                    name="auth_type"
+                    render={({ field }) => (
+                      <FormItem className="col-span-2">
+                        <FormLabel>Authentication</FormLabel>
+                        <Select
+                          onValueChange={field.onChange}
+                          value={field.value}
+                        >
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="stored">
+                              Stored Credentials
+                            </SelectItem>
+                            <SelectItem value="windows_integrated">
+                              Windows Integrated (Trusted Connection)
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
+                {needsCredentials && (
+                  <>
+                    <FormField
+                      control={form.control}
+                      name="username"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Username</FormLabel>
+                          <FormControl>
+                            <Input {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="password"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Password</FormLabel>
+                          <FormControl>
+                            <Input
+                              type="password"
+                              placeholder="Leave blank to keep current"
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </>
+                )}
                 <FormField
                   control={form.control}
                   name="description"

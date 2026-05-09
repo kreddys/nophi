@@ -37,16 +37,44 @@ import {
 import useCustomToast from "@/hooks/useCustomToast"
 import { handleError } from "@/utils"
 
-const formSchema = z.object({
-  name: z.string().min(1, "Name is required"),
-  db_type: z.string().min(1),
-  host: z.string().min(1, "Host is required"),
-  port: z.number().int().min(1).max(65535),
-  database_name: z.string().min(1, "Database name is required"),
-  username: z.string().min(1, "Username is required"),
-  password: z.string().min(1, "Password is required"),
-  description: z.string().optional(),
-})
+const DEFAULT_PORTS: Record<string, number> = {
+  mysql: 3306,
+  postgres: 5432,
+  mssql: 1433,
+  oracle: 1521,
+  sqlite: 0,
+}
+
+const formSchema = z
+  .object({
+    name: z.string().min(1, "Name is required"),
+    auth_type: z.string().min(1),
+    db_type: z.string().min(1),
+    host: z.string().min(1, "Host is required"),
+    port: z.number().int().min(0).max(65535),
+    database_name: z.string().min(1, "Database name is required"),
+    username: z.string().optional(),
+    password: z.string().optional(),
+    description: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.auth_type === "stored") {
+      if (!data.username || data.username.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Username is required",
+          path: ["username"],
+        })
+      }
+      if (!data.password || data.password.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Password is required",
+          path: ["password"],
+        })
+      }
+    }
+  })
 
 type FormData = z.infer<typeof formSchema>
 
@@ -59,6 +87,7 @@ const AddDatabase = () => {
     resolver: zodResolver(formSchema),
     defaultValues: {
       name: "",
+      auth_type: "stored",
       db_type: "mysql",
       host: "",
       port: 3306,
@@ -68,6 +97,10 @@ const AddDatabase = () => {
       description: "",
     },
   })
+
+  const authType = form.watch("auth_type")
+  const dbType = form.watch("db_type")
+  const needsCredentials = authType === "stored"
 
   const mutation = useMutation({
     mutationFn: (data: TargetDatabaseCreate) =>
@@ -97,7 +130,11 @@ const AddDatabase = () => {
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
-          <form onSubmit={form.handleSubmit((d) => mutation.mutate(d))}>
+          <form
+            onSubmit={form.handleSubmit((d) =>
+              mutation.mutate(d as TargetDatabaseCreate),
+            )}
+          >
             <div className="grid gap-4 py-4">
               <div className="grid grid-cols-2 gap-4">
                 <FormField
@@ -122,7 +159,15 @@ const AddDatabase = () => {
                     <FormItem>
                       <FormLabel>Type</FormLabel>
                       <Select
-                        onValueChange={field.onChange}
+                        onValueChange={(val) => {
+                          field.onChange(val)
+                          if (DEFAULT_PORTS[val] !== undefined) {
+                            form.setValue("port", DEFAULT_PORTS[val])
+                          }
+                          if (val !== "mssql") {
+                            form.setValue("auth_type", "stored")
+                          }
+                        }}
                         defaultValue={field.value}
                       >
                         <FormControl>
@@ -133,6 +178,11 @@ const AddDatabase = () => {
                         <SelectContent>
                           <SelectItem value="mysql">MySQL</SelectItem>
                           <SelectItem value="postgres">PostgreSQL</SelectItem>
+                          <SelectItem value="mssql">
+                            SQL Server (MSSQL)
+                          </SelectItem>
+                          <SelectItem value="oracle">Oracle</SelectItem>
+                          <SelectItem value="sqlite">SQLite</SelectItem>
                         </SelectContent>
                       </Select>
                       <FormMessage />
@@ -179,47 +229,88 @@ const AddDatabase = () => {
                   control={form.control}
                   name="database_name"
                   render={({ field }) => (
-                    <FormItem>
+                    <FormItem className="col-span-2">
                       <FormLabel>
                         Database <span className="text-destructive">*</span>
                       </FormLabel>
                       <FormControl>
-                        <Input placeholder="claims_db" {...field} />
+                        <Input
+                          placeholder={
+                            dbType === "sqlite"
+                              ? "/path/to/file.db"
+                              : "claims_db"
+                          }
+                          {...field}
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-                <FormField
-                  control={form.control}
-                  name="username"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>
-                        Username <span className="text-destructive">*</span>
-                      </FormLabel>
-                      <FormControl>
-                        <Input placeholder="readonly_user" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="password"
-                  render={({ field }) => (
-                    <FormItem className="col-span-2">
-                      <FormLabel>
-                        Password <span className="text-destructive">*</span>
-                      </FormLabel>
-                      <FormControl>
-                        <Input type="password" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                {dbType === "mssql" && (
+                  <FormField
+                    control={form.control}
+                    name="auth_type"
+                    render={({ field }) => (
+                      <FormItem className="col-span-2">
+                        <FormLabel>Authentication</FormLabel>
+                        <Select
+                          onValueChange={field.onChange}
+                          value={field.value}
+                        >
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="stored">
+                              Stored Credentials
+                            </SelectItem>
+                            <SelectItem value="windows_integrated">
+                              Windows Integrated (Trusted Connection)
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
+                {needsCredentials && (
+                  <>
+                    <FormField
+                      control={form.control}
+                      name="username"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>
+                            Username <span className="text-destructive">*</span>
+                          </FormLabel>
+                          <FormControl>
+                            <Input placeholder="readonly_user" {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="password"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>
+                            Password <span className="text-destructive">*</span>
+                          </FormLabel>
+                          <FormControl>
+                            <Input type="password" {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </>
+                )}
                 <FormField
                   control={form.control}
                   name="description"

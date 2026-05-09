@@ -113,21 +113,23 @@ class ItemsPublic(SQLModel):
 
 class TargetDatabaseBase(SQLModel):
     name: str = Field(max_length=255)
+    auth_type: str = Field(default="stored", max_length=50)
     db_type: str = Field(default="mysql", max_length=50)
     host: str = Field(max_length=255)
     port: int = Field(default=3306)
     database_name: str = Field(max_length=255)
-    username: str = Field(max_length=255)
+    username: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=500)
     is_active: bool = True
 
 
 class TargetDatabaseCreate(TargetDatabaseBase):
-    password: str
+    password: str | None = None
 
 
 class TargetDatabaseUpdate(SQLModel):
     name: str | None = Field(default=None, max_length=255)
+    auth_type: str | None = Field(default=None, max_length=50)
     host: str | None = Field(default=None, max_length=255)
     port: int | None = None
     database_name: str | None = Field(default=None, max_length=255)
@@ -139,7 +141,7 @@ class TargetDatabaseUpdate(SQLModel):
 
 class TargetDatabase(TargetDatabaseBase, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    password: str
+    password: str | None = None
     created_at: datetime | None = Field(
         default_factory=get_datetime_utc,
         sa_type=DateTime(timezone=True),  # type: ignore

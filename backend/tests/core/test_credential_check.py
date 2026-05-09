@@ -36,6 +36,23 @@ def _mock_conn(fetchall_results: list, first_result=None):
     return conn
 
 
+# ── Windows Integrated Auth: always skip without connecting ───────────────────
+
+
+def test_windows_integrated_skipped_without_connecting():
+    db = TargetDatabase(
+        id=uuid.uuid4(), name="x", host="sqlserver.corp", port=1433,
+        database_name="intake_db", db_type="mssql",
+        auth_type="windows_integrated", username=None, password=None,
+        is_active=True,
+    )
+    with patch("app.redaction.executor._build_engine") as mock_build:
+        result = credential_check.check_readonly(db)
+
+    assert result == []
+    mock_build.assert_not_called()
+
+
 # ── SQLite: always skip ───────────────────────────────────────────────────────
 
 

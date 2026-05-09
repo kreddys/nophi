@@ -90,6 +90,20 @@ def _deduplicate_names(names: list[str]) -> list[str]:
 
 
 def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
+    auth_type = db.auth_type or "stored"
+
+    if auth_type == "windows_integrated":
+        if db.db_type != "mssql":
+            raise ValueError("Windows Integrated Auth is only supported for SQL Server (mssql)")
+        url: URL | str = URL.create(
+            drivername="mssql+pymssql",
+            host=db.host,
+            port=db.port,
+            database=db.database_name,
+            query={"trusted_connection": "yes"},
+        )
+        return create_engine(url, connect_args={"timeout": 10, "login_timeout": 10})
+
     drivername = _DIALECT_DRIVER.get(db.db_type, db.db_type)
     connect_args: dict[str, object] = {}
 
@@ -109,12 +123,12 @@ def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
         connect_args["options"] = f"-c statement_timeout={_QUERY_TIMEOUT * 1000}"
 
     if db.db_type == "sqlite":
-        url: URL | str = f"sqlite:///{db.database_name}"
+        url = f"sqlite:///{db.database_name}"
     elif db.db_type == "oracle":
         url = URL.create(
             drivername=drivername,
             username=db.username,
-            password=decrypt_password(db.password),
+            password=decrypt_password(db.password) if db.password else None,
             host=db.host,
             port=db.port,
             query={"service_name": db.database_name},
@@ -123,7 +137,7 @@ def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
         url = URL.create(
             drivername=drivername,
             username=db.username,
-            password=decrypt_password(db.password),
+            password=decrypt_password(db.password) if db.password else None,
             host=db.host,
             port=db.port,
             database=db.database_name,
@@ -159,7 +173,7 @@ def _table_sources(
             table_aliases[alias] = name
             table_aliases[name] = name
         elif isinstance(source, exp.Subquery):
-            alias = source.alias.lower() if source.alias else None
+            alias = source.alias.lower() if source.alias else None  # type: ignore[assignment]
             inner = source.this
             if alias and isinstance(inner, exp.Select):
                 subqueries[alias] = inner
