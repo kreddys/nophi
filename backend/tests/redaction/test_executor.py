@@ -1,61 +1,80 @@
-"""Integration tests for execute_and_redact() against the Docker MySQL container.
+"""Integration tests for execute_and_redact() against target databases.
 
-Requires the mysql service from compose.override.yml to be running:
-    docker compose up -d mysql
-
-Skip automatically when MySQL is not reachable.
+Tests run against MySQL, PostgreSQL, and SQL Server if available.
 """
 
+import os
 import uuid
 
-import pymysql
 import pytest
+from sqlalchemy import text
 
 from app.core.crypto import encrypt_password
 from app.models import RedactionRule, TargetDatabase
-from app.redaction.executor import execute_and_redact
+from app.redaction.executor import execute_and_redact, _build_engine
 
-MYSQL_HOST = "localhost"
-MYSQL_PORT = 3306
-MYSQL_USER = "nophi"
-MYSQL_PASSWORD = "nophi_test"
-MYSQL_DB = "intake_db"
+DATABASES = {
+    "mysql": {
+        "db_type": "mysql",
+        "name": "Test MySQL",
+        "host": os.getenv("TEST_MYSQL_HOST", "mysql"),
+        "port": int(os.getenv("TEST_MYSQL_PORT", 3306)),
+        "username": "root",
+        "password": "nophi_test",
+        "database_name": "intake_db",
+    },
+    "postgres": {
+        "db_type": "postgresql",
+        "name": "Test PostgreSQL",
+        "host": os.getenv("TEST_POSTGRES_HOST", "db"),
+        "port": int(os.getenv("TEST_POSTGRES_PORT", 5432)),
+        "username": "postgres",
+        "password": "VwOGtqaanB48QQ5z1N_xgfT9GTqvsKq9mTiNn5q17L0",
+        "database_name": "intake_db",
+    },
+    "mssql": {
+        "db_type": "mssql",
+        "name": "Test SQL Server",
+        "host": os.getenv("TEST_MSSQL_HOST", "sqlserver"),
+        "port": int(os.getenv("TEST_MSSQL_PORT", 1433)),
+        "username": "sa",
+        "password": "Nophi_test_123!",
+        "database_name": "intake_db",
+    },
+}
 
-
-def _mysql_available() -> bool:
-    try:
-        conn = pymysql.connect(
-            host=MYSQL_HOST,
-            port=MYSQL_PORT,
-            user=MYSQL_USER,
-            password=MYSQL_PASSWORD,
-            database=MYSQL_DB,
-            connect_timeout=3,
+def _get_working_host(db_config: dict[str, object]) -> str | None:
+    for host in [db_config["host"], "localhost"]:
+        target_db = TargetDatabase(
+            id=uuid.uuid4(),
+            password=encrypt_password(str(db_config["password"])),
+            **{k: v for k, v in db_config.items() if k not in ("password", "host")}
         )
-        conn.close()
-        return True
-    except Exception:
-        return False
+        target_db.host = str(host)
+        engine = _build_engine(target_db)
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return str(host)
+        except Exception:
+            pass
+        finally:
+            engine.dispose()
+    return None
 
+@pytest.fixture(params=list(DATABASES.values()), ids=list(DATABASES.keys()))
+def target_db(request: pytest.FixtureRequest) -> TargetDatabase:
+    db_config = request.param
+    working_host = _get_working_host(db_config)
+    if not working_host:
+        pytest.skip(f"Database {db_config['db_type']} not available")
 
-pytestmark = pytest.mark.skipif(
-    not _mysql_available(),
-    reason="MySQL container not running — start with: docker compose up -d mysql",
-)
-
-
-@pytest.fixture
-def target_db() -> TargetDatabase:
     return TargetDatabase(
         id=uuid.uuid4(),
-        name="Test MySQL",
-        host=MYSQL_HOST,
-        port=MYSQL_PORT,
-        username=MYSQL_USER,
-        password=encrypt_password(MYSQL_PASSWORD),
-        database_name=MYSQL_DB,
-        db_type="mysql",
-        is_active=True,
+        password=encrypt_password(str(db_config["password"])),
+        **{k: v for k, v in db_config.items() if k not in ("password", "host")},
+        host=working_host,
+        is_active=True
     )
 
 
@@ -111,7 +130,7 @@ def test_l1_aliased_column_redacted(target_db: TargetDatabase) -> None:
     rules = [_rule("patients", "ssn", "SSN")]
     result = execute_and_redact(
         target_db,
-        "SELECT ssn AS patient_ssn, id FROM patients LIMIT 1",
+        "SELECT ssn AS patient_ssn, id FROM patients WHERE id = 1",
         rules,
     )
     assert result["rows"][0]["patient_ssn"] == "[REDACTED]"
@@ -125,7 +144,7 @@ def test_l1_join_origin_tracking(target_db: TargetDatabase) -> None:
         SELECT p.first_name, p.ssn, c.claim_id, c.amount
         FROM patients p
         JOIN claims c ON c.patient_id = p.id
-        LIMIT 3
+        WHERE p.id <= 3
     """
     result = execute_and_redact(target_db, sql, rules)
     for row in result["rows"]:
@@ -225,7 +244,7 @@ def test_all_three_layers_contribute_to_redacted_by(target_db: TargetDatabase) -
         SELECT p.ssn, n.note, CONCAT(p.first_name, ' ', p.last_name) AS full_name
         FROM patients p
         JOIN free_text_notes n ON n.patient_id = p.id
-        LIMIT 1
+        WHERE p.id = 1
     """
     result = execute_and_redact(target_db, sql, rules)
     rb = result["redacted_by"]
@@ -243,7 +262,7 @@ def test_all_three_layers_contribute_to_redacted_by(target_db: TargetDatabase) -
 def test_select_star_phi_rule_redacts_via_name_fallback(target_db: TargetDatabase) -> None:
     """SELECT * triggers has_star branch — L1 falls back to col-name-only matching."""
     rules = [_rule("patients", "ssn")]
-    result = execute_and_redact(target_db, "SELECT * FROM patients LIMIT 1", rules)
+    result = execute_and_redact(target_db, "SELECT * FROM patients WHERE id = 1", rules)
     assert result["rows"][0]["ssn"] == "[REDACTED]"
 
 
@@ -253,7 +272,7 @@ def test_nested_cte_origin_tracking(target_db: TargetDatabase) -> None:
     sql = (
         "WITH base AS (SELECT ssn, id FROM patients), "
         "     filtered AS (SELECT ssn, id FROM base) "
-        "SELECT ssn, id FROM filtered LIMIT 1"
+        "SELECT ssn, id FROM filtered WHERE id = 1"
     )
     result = execute_and_redact(target_db, sql, rules)
     assert result["rows"][0]["ssn"] == "[REDACTED]"
@@ -278,7 +297,7 @@ def test_empty_result_set(target_db: TargetDatabase) -> None:
 
 def test_numeric_and_date_columns_serialized(target_db: TargetDatabase) -> None:
     result = execute_and_redact(
-        target_db, "SELECT id, amount, service_date FROM claims LIMIT 1", []
+        target_db, "SELECT id, amount, service_date FROM claims WHERE id = 1", []
     )
     row = result["rows"][0]
     assert isinstance(row["amount"], float)

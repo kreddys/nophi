@@ -97,7 +97,6 @@ services:
       MYSQL_USER: nophi
       MYSQL_PASSWORD: nophi_test
     volumes:
-      - ./mysql-init:/docker-entrypoint-initdb.d:ro
       - mysql-data:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-pnophi_test"]
@@ -146,6 +145,15 @@ services:
       - ./frontend/test-results:/app/frontend/test-results
     ports:
       - 9323:9323
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: "no"
+    ports:
+      - "1433:1433"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Nophi_test_123!"
 
 volumes:
   mysql-data:

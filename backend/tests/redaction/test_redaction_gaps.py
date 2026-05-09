@@ -17,15 +17,31 @@ from app.core.crypto import encrypt_password
 from app.models import RedactionRule, TargetDatabase
 from app.redaction.executor import execute_and_redact
 
-MYSQL_HOST = "localhost"
+import os
+
+def _get_working_host() -> str:
+    import pymysql
+    for h in ["mysql", "localhost"]:
+        try:
+            conn = pymysql.connect(
+                host=h, port=3306, user="root", password="nophi_test",
+                database="intake_db", connect_timeout=1
+            )
+            conn.close()
+            return h
+        except Exception:
+            continue
+    return "localhost"
+
+MYSQL_HOST = _get_working_host()
 MYSQL_PORT = 3306
-MYSQL_USER = "nophi"
+MYSQL_USER = "root"
 MYSQL_PASSWORD = "nophi_test"
 MYSQL_DB = "intake_db"
 
-
 def _mysql_available() -> bool:
     try:
+        import pymysql
         conn = pymysql.connect(
             host=MYSQL_HOST, port=MYSQL_PORT,
             user=MYSQL_USER, password=MYSQL_PASSWORD,

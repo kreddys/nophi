@@ -31,7 +31,7 @@ _DIALECT_DRIVER: dict[str, str] = {
     "mysql": "mysql+pymysql",
     "postgresql": "postgresql+psycopg",
     "postgres": "postgresql+psycopg",
-    "mssql": "mssql+pyodbc",
+    "mssql": "mssql+pymssql",
     "sqlite": "sqlite",
 }
 
@@ -86,7 +86,14 @@ def _deduplicate_names(names: list[str]) -> list[str]:
 
 def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
     drivername = _DIALECT_DRIVER.get(db.db_type, db.db_type)
-    connect_args: dict[str, object] = {"connect_timeout": 10}
+    connect_args: dict[str, object] = {}
+    
+    if db.db_type == "mssql":
+        connect_args["timeout"] = 10
+        connect_args["login_timeout"] = 10
+    else:
+        connect_args["connect_timeout"] = 10
+
     if db.db_type == "mysql":
         connect_args["read_timeout"] = _QUERY_TIMEOUT
         connect_args["write_timeout"] = _QUERY_TIMEOUT
