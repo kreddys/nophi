@@ -108,7 +108,11 @@ def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
     connect_args: dict[str, object] = {}
 
     if db.db_type == "mssql":
-        connect_args["timeout"] = 10
+        # pymssql: `timeout` is the per-query timeout; `login_timeout` covers
+        # the initial handshake. Keep query timeout in sync with _QUERY_TIMEOUT
+        # so MSSQL behaves like the other engines (and so schema introspection
+        # also inherits a 30s ceiling).
+        connect_args["timeout"] = _QUERY_TIMEOUT
         connect_args["login_timeout"] = 10
     elif db.db_type not in ("oracle", "sqlite"):
         # oracledb and sqlite do not accept connect_timeout as a connect_arg

@@ -230,14 +230,16 @@ def list_redaction_rules(database_id: str) -> list[dict]:  # type: ignore[type-a
 def execute_query(sql: str, database_id: str) -> dict:  # type: ignore[type-arg]
     """
     Execute a SQL SELECT query against a registered target database.
-    Results are automatically redacted through two layers:
+    Results are automatically redacted through three layers:
     1. Rule-based column redaction (configured per database)
     2. Regex-based PHI pattern scanning (SSN, email, phone, credit card, DOB)
+    3. ML-based PHI detection (names, addresses, etc.)
     """
     import uuid as _uuid
 
     from sqlmodel import Session, select
 
+    from app.core import audit
     from app.core.db import engine
     from app.models import RedactionRule
     from app.redaction import executor
@@ -263,6 +265,29 @@ def execute_query(sql: str, database_id: str) -> dict:  # type: ignore[type-arg]
         )
 
     try:
-        return executor.execute_and_redact(db, sql, rules)
+        result = executor.execute_and_redact(db, sql, rules)
     except Exception as e:
-        return {"error": str(e)}
+        error_id = audit.new_error_id()
+        audit.log_query(
+            database_id=database_id,
+            database_name=db.name,
+            sql=sql,
+            row_count=None,
+            redacted_count=None,
+            source="mcp",
+            error=f"{type(e).__name__}: {e}",
+            error_id=error_id,
+        )
+        return {
+            "error": f"Query execution failed (error_id={error_id}). See server audit log for details."
+        }
+
+    audit.log_query(
+        database_id=database_id,
+        database_name=db.name,
+        sql=sql,
+        row_count=result.get("row_count"),
+        redacted_count=result.get("redacted_count"),
+        source="mcp",
+    )
+    return result

@@ -93,7 +93,7 @@ Designed for individual developers who want to run NOPHI on their laptop without
 **Start command:**
 ```bash
 cd backend
-LOCAL_MODE=true uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+LOCAL_MODE=true uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 **MCP client config** (e.g. Cursor `mcp.json`):

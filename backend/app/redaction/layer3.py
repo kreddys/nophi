@@ -15,6 +15,7 @@ Falls back silently (rows unchanged, count=0) if not installed.
 
 from __future__ import annotations
 
+import os
 import threading
 from typing import Any
 
@@ -22,7 +23,14 @@ _pipeline: Any = None
 _lock = threading.Lock()
 
 
+def _l3_disabled() -> bool:
+    """True when L3 is explicitly turned off via NOPHI_DISABLE_L3."""
+    return os.environ.get("NOPHI_DISABLE_L3", "false").lower() in ("true", "1", "yes")
+
+
 def _get_pipeline() -> Any:
+    if _l3_disabled():
+        raise ImportError("L3 disabled via NOPHI_DISABLE_L3")
     global _pipeline
     if _pipeline is None:
         with _lock:
@@ -35,6 +43,21 @@ def _get_pipeline() -> Any:
                     aggregation_strategy="simple",
                 )
     return _pipeline
+
+
+def prewarm() -> bool:
+    """Eagerly load the L3 model. Returns True on success.
+
+    Called from main.py at startup when NOPHI_PREWARM_L3=true. Blocks for the
+    duration of the model download (≈1.5GB on first run) and load (≈10s on
+    subsequent runs). Safe to call multiple times — the pipeline singleton
+    means only the first call does work.
+    """
+    try:
+        _get_pipeline()
+        return True
+    except ImportError:
+        return False
 
 
 def _redact_spans(text: str, entities: list[dict[str, Any]]) -> str:

@@ -12,12 +12,53 @@ import os
 import re
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml  # type: ignore[import-untyped]
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlmodel import Session, select
 
 from app.models import RedactionRule, TargetDatabase
+
+
+class ConfigError(ValueError):
+    """Raised when nophi.yaml is malformed or invalid."""
+
+
+_SUPPORTED_DB_TYPES = ("mysql", "postgresql", "postgres", "mssql", "oracle", "sqlite")
+
+
+class _DatabaseEntry(BaseModel):
+    name: str = Field(min_length=1)
+    db_type: Literal["mysql", "postgresql", "postgres", "mssql", "oracle", "sqlite"]
+    auth_type: Literal["stored", "windows_integrated"] = "stored"
+    host: str = ""
+    port: int | None = None
+    database: str | None = None
+    database_name: str | None = None  # accept both keys
+    username: str | None = None
+    password: str | None = None
+    description: str | None = None
+
+    @field_validator("port")
+    @classmethod
+    def _validate_port(cls, v: int | None) -> int | None:
+        if v is not None and not (0 <= v <= 65535):
+            raise ValueError(f"port must be 0-65535, got {v}")
+        return v
+
+
+class _RuleEntry(BaseModel):
+    database: str = Field(min_length=1)
+    table: str = Field(min_length=1)
+    column: str = Field(min_length=1)
+    phi_type: str = "PHI"
+
+
+class _LocalConfig(BaseModel):
+    databases: list[_DatabaseEntry] = []
+    redaction_rules: list[_RuleEntry] = []
+
 
 _ENV_VAR_RE = re.compile(r"\$\{([^}]+)\}")
 
@@ -58,27 +99,57 @@ def _interpolate_dict(d: dict[str, Any]) -> dict[str, Any]:
 
 
 def seed_from_config(config_path: Path, session: Session) -> None:
-    """Upsert databases and redaction rules from nophi.yaml into the governance DB."""
+    """Upsert databases and redaction rules from nophi.yaml into the governance DB.
+
+    Entries that exist in the DB but are absent from the YAML are deactivated
+    (is_active = False) rather than deleted, so historical references and
+    audit-log lookups by id still resolve. Re-adding the entry to the YAML
+    reactivates it on the next startup.
+    """
     from app.core.crypto import encrypt_password
 
     text = config_path.read_text()
-    data: dict[str, Any] = yaml.safe_load(text) or {}
+    try:
+        raw: dict[str, Any] = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise ConfigError(
+            f"Failed to parse {config_path}: {exc}"
+        ) from exc
+
+    # Interpolate ${ENV_VAR} BEFORE validation so missing env vars can still
+    # be detected as the placeholder string and validation passes.
+    interpolated: dict[str, Any] = {
+        "databases": [_interpolate_dict(d) for d in raw.get("databases", [])],
+        "redaction_rules": [_interpolate_dict(r) for r in raw.get("redaction_rules", [])],
+    }
+
+    try:
+        config = _LocalConfig.model_validate(interpolated)
+    except ValidationError as exc:
+        # Build a human-friendly error pointing at the offending entry
+        lines = [f"Invalid {config_path.name}:"]
+        for err in exc.errors():
+            loc = ".".join(str(p) for p in err["loc"])
+            lines.append(f"  {loc}: {err['msg']}")
+        raise ConfigError("\n".join(lines)) from exc
 
     # ── Databases ─────────────────────────────────────────────────────────────
     db_name_to_id: dict[str, Any] = {}
+    yaml_db_names: set[str] = set()
 
-    for entry in data.get("databases", []):
-        entry = _interpolate_dict(entry)
-        name: str = entry["name"]
-        db_type: str = entry["db_type"]
-        auth_type: str = entry.get("auth_type", "stored")
-        host: str = entry.get("host", "")
-        port: int = int(entry.get("port", _DEFAULT_PORTS.get(db_type, 0)))
-        database_name: str = entry.get("database", entry.get("database_name", ""))
-        username: str | None = entry.get("username")
-        description: str | None = entry.get("description")
+    for entry_model in config.databases:
+        entry = entry_model.model_dump()
+        name = entry["name"]
+        yaml_db_names.add(name)
+        db_type = entry["db_type"]
+        auth_type = entry["auth_type"]
+        host = entry["host"]
+        port = entry["port"] if entry["port"] is not None else _DEFAULT_PORTS.get(db_type, 0)
+        database_name = entry.get("database") or entry.get("database_name") or ""
+        username = entry.get("username")
+        description = entry.get("description")
 
-        plaintext_password: str | None = entry.get("password")
+        plaintext_password = entry.get("password")
         encrypted_password: str | None = (
             encrypt_password(plaintext_password)
             if auth_type == "stored" and plaintext_password
@@ -97,6 +168,7 @@ def seed_from_config(config_path: Path, session: Session) -> None:
             existing.database_name = database_name
             existing.username = username
             existing.description = description
+            existing.is_active = True  # reactivate if previously deactivated
             if encrypted_password:
                 existing.password = encrypted_password
             session.add(existing)
@@ -119,15 +191,25 @@ def seed_from_config(config_path: Path, session: Session) -> None:
             session.flush()
             db_name_to_id[name] = db.id
 
+    # Deactivate any database not present in the YAML
+    stale_dbs = session.exec(
+        select(TargetDatabase).where(TargetDatabase.is_active == True)  # noqa: E712
+    ).all()
+    for db_row in stale_dbs:
+        if db_row.name not in yaml_db_names:
+            db_row.is_active = False
+            session.add(db_row)
+
     session.commit()
 
     # ── Redaction rules ────────────────────────────────────────────────────────
-    for rule_entry in data.get("redaction_rules", []):
-        rule_entry = _interpolate_dict(rule_entry)
-        db_name = rule_entry["database"]
-        table = rule_entry["table"]
-        column = rule_entry["column"]
-        phi_type = rule_entry.get("phi_type", "PHI")
+    yaml_rule_keys: set[tuple[Any, str, str]] = set()
+
+    for rule_model in config.redaction_rules:
+        db_name = rule_model.database
+        table = rule_model.table
+        column = rule_model.column
+        phi_type = rule_model.phi_type
 
         db_id = db_name_to_id.get(db_name)
         if db_id is None:
@@ -138,6 +220,8 @@ def seed_from_config(config_path: Path, session: Session) -> None:
                 continue
             db_id = found.id
 
+        yaml_rule_keys.add((db_id, table, column))
+
         existing_rule = session.exec(
             select(RedactionRule).where(
                 RedactionRule.database_id == db_id,
@@ -146,7 +230,11 @@ def seed_from_config(config_path: Path, session: Session) -> None:
             )
         ).first()
 
-        if not existing_rule:
+        if existing_rule:
+            existing_rule.phi_type = phi_type
+            existing_rule.is_active = True
+            session.add(existing_rule)
+        else:
             session.add(RedactionRule(
                 database_id=db_id,
                 table_name=table,
@@ -154,5 +242,17 @@ def seed_from_config(config_path: Path, session: Session) -> None:
                 phi_type=phi_type,
                 is_active=True,
             ))
+
+    # Deactivate any rule not present in the YAML (only for databases that ARE
+    # in the YAML — leave rules belonging to deactivated databases untouched).
+    yaml_db_ids = set(db_name_to_id.values())
+    for rule in session.exec(
+        select(RedactionRule).where(RedactionRule.is_active == True)  # noqa: E712
+    ).all():
+        if rule.database_id in yaml_db_ids:
+            key = (rule.database_id, rule.table_name, rule.column_name)
+            if key not in yaml_rule_keys:
+                rule.is_active = False
+                session.add(rule)
 
     session.commit()

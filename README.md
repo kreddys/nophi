@@ -1,233 +1,168 @@
-# Full Stack FastAPI Template
+# NOPHI — No PHI
 
-<a href="https://github.com/fastapi/full-stack-fastapi-template/actions?query=workflow%3A%22Test+Docker+Compose%22" target="_blank"><img src="https://github.com/fastapi/full-stack-fastapi-template/workflows/Test%20Docker%20Compose/badge.svg" alt="Test Docker Compose"></a>
-<a href="https://github.com/fastapi/full-stack-fastapi-template/actions?query=workflow%3A%22Test+Backend%22" target="_blank"><img src="https://github.com/fastapi/full-stack-fastapi-template/workflows/Test%20Backend/badge.svg" alt="Test Backend"></a>
-<a href="https://coverage-badge.samuelcolvin.workers.dev/redirect/fastapi/full-stack-fastapi-template" target="_blank"><img src="https://coverage-badge.samuelcolvin.workers.dev/fastapi/full-stack-fastapi-template.svg" alt="Coverage"></a>
+NOPHI is a local **redaction gateway** that lets AI coding assistants
+(Cursor, GitHub Copilot, Claude Code, …) safely query healthcare databases
+without exposing Protected Health Information.
 
-## Technology Stack and Features
+It sits between your AI client and your real database. Every result row passes
+through a three-layer redaction pipeline before it leaves your machine:
 
-- ⚡ [**FastAPI**](https://fastapi.tiangolo.com) for the Python backend API.
-  - 🧰 [SQLModel](https://sqlmodel.tiangolo.com) for the Python SQL database interactions (ORM).
-  - 🔍 [Pydantic](https://docs.pydantic.dev), used by FastAPI, for the data validation and settings management.
-  - 💾 [PostgreSQL](https://www.postgresql.org) as the SQL database.
-- 🚀 [React](https://react.dev) for the frontend.
-  - 💃 Using TypeScript, hooks, [Vite](https://vitejs.dev), and other parts of a modern frontend stack.
-  - 🎨 [Tailwind CSS](https://tailwindcss.com) and [shadcn/ui](https://ui.shadcn.com) for the frontend components.
-  - 🤖 An automatically generated frontend client.
-  - 🧪 [Playwright](https://playwright.dev) for End-to-End testing.
-  - 🦇 Dark mode support.
-- 🐋 [Docker Compose](https://www.docker.com) for development and production.
-- 🔒 Secure password hashing by default.
-- 🔑 JWT (JSON Web Token) authentication.
-- 📫 Email based password recovery.
-- 📬 [Mailcatcher](https://mailcatcher.me) for local email testing during development.
-- ✅ Tests with [Pytest](https://pytest.org).
-- 📞 [Traefik](https://traefik.io) as a reverse proxy / load balancer.
-- 🚢 Deployment instructions using Docker Compose, including how to set up a frontend Traefik proxy to handle automatic HTTPS certificates.
-- 🏭 CI (continuous integration) and CD (continuous deployment) based on GitHub Actions.
-
-### Dashboard Login
-
-[![API docs](img/login.png)](https://github.com/fastapi/full-stack-fastapi-template)
-
-### Dashboard - Admin
-
-[![API docs](img/dashboard.png)](https://github.com/fastapi/full-stack-fastapi-template)
-
-### Dashboard - Items
-
-[![API docs](img/dashboard-items.png)](https://github.com/fastapi/full-stack-fastapi-template)
-
-### Dashboard - Dark Mode
-
-[![API docs](img/dashboard-dark.png)](https://github.com/fastapi/full-stack-fastapi-template)
-
-### Interactive API Documentation
-
-[![API docs](img/docs.png)](https://github.com/fastapi/full-stack-fastapi-template)
-
-## How To Use It
-
-You can **just fork or clone** this repository and use it as is.
-
-✨ It just works. ✨
-
-### How to Use a Private Repository
-
-If you want to have a private repository, GitHub won't allow you to simply fork it as it doesn't allow changing the visibility of forks.
-
-But you can do the following:
-
-- Create a new GitHub repo, for example `my-full-stack`.
-- Clone this repository manually, set the name with the name of the project you want to use, for example `my-full-stack`:
-
-```bash
-git clone git@github.com:fastapi/full-stack-fastapi-template.git my-full-stack
+```
+AI client ──► NOPHI ──► database
+              │
+              └─► L1 rule-based  (configured per-column in nophi.yaml)
+                  L2 regex       (SSN, credit card, phone, email, DOB)
+                  L3 ML model    (openai/privacy-filter — names, addresses, …)
 ```
 
-- Enter into the new directory:
+Patient names, SSNs, dates of birth, and addresses are replaced with
+`[REDACTED]` before the AI ever sees them. **SELECT-only** access is enforced —
+no writes, no schema changes, no `INTO` clauses.
+
+> NOPHI is open source and runs entirely on your machine. No data leaves your
+> host. The L3 model runs locally (PyTorch, no external API).
+
+---
+
+## Two ways to use it
+
+| Mode | When to use | What you get |
+|---|---|---|
+| **Local mode** *(recommended for dev work)* | Single developer, querying their own DBs | One-line start, SQLite governance DB, config from `nophi.yaml`, MCP at `http://localhost:8000/mcp` |
+| **Full-stack mode** | Team deployment, shared governance, audit | Docker compose stack with PostgreSQL governance DB, React UI for managing target DBs and rules, JWT-authenticated MCP |
+
+Most users want **local mode**. The rest of this README focuses on it.
+
+---
+
+## Quick start (local mode)
+
+**Prerequisites:** [uv](https://docs.astral.sh/uv/) and Python 3.10+.
 
 ```bash
-cd my-full-stack
+git clone <this-repo>
+cd nophi
+
+# 1. Configure databases and redaction rules
+cp backend/nophi.yaml.example backend/nophi.yaml
+$EDITOR backend/nophi.yaml
+
+# 2. Start NOPHI (auto-creates .nophi-key + nophi.db on first run)
+bash scripts/start-local.sh
 ```
 
-- Set the new origin to your new repository, copy it from the GitHub interface, for example:
+NOPHI is now serving at `http://localhost:8000`:
+
+- `http://localhost:8000/mcp` — MCP endpoint for AI clients
+- `http://localhost:8000/api/v1` — REST API (used by the Agent Skill)
+- `http://localhost:8000/docs` — interactive API docs
+
+### Connect an AI client
+
+**MCP-capable clients (Cursor, Claude Desktop, etc.):**
+
+```json
+{
+  "mcpServers": {
+    "nophi": { "url": "http://localhost:8000/mcp" }
+  }
+}
+```
+
+**Clients that block MCP — use the Agent Skill instead:**
+
+Copy `.agents/skills/nophi/` into your project. The skill ships with a
+cross-platform Python CLI (`nophi.py`) and a `SKILL.md` that the AI client
+follows. Works on Windows, macOS, and Linux with stdlib only — no installs.
 
 ```bash
-git remote set-url origin git@github.com:octocat/my-full-stack.git
+python .agents/skills/nophi/nophi.py check
+python .agents/skills/nophi/nophi.py list
+python .agents/skills/nophi/nophi.py query <db-id> "SELECT COUNT(*) FROM patients"
 ```
 
-- Add this repo as another "remote" to allow you to get updates later:
+---
+
+## Configuration
+
+`backend/nophi.yaml` defines target databases and redaction rules. Passwords
+support `${ENV_VAR}` interpolation so secrets stay out of the file.
+
+```yaml
+databases:
+  - name: Claims DB
+    db_type: mssql
+    host: sqlserver.corp.example.com
+    port: 1433
+    database: ClaimsDatabase
+    username: nophi_ro
+    password: "${CLAIMS_DB_PASSWORD}"
+
+redaction_rules:
+  - database: Claims DB
+    table: Patients
+    column: SSN
+    phi_type: SSN
+```
+
+Supported engines: **MySQL, PostgreSQL, MSSQL, Oracle, SQLite**.
+See [`backend/nophi.yaml.example`](backend/nophi.yaml.example) for a complete
+example including Windows Integrated Auth for SQL Server.
+
+### Local-mode security defaults
+
+- The server binds to **127.0.0.1 only** — never exposed to the network.
+- Database passwords are encrypted with Fernet using a key auto-generated at
+  `backend/.nophi-key` (chmod 600).
+- `nophi.yaml`, `nophi.db`, and `.nophi-key` are gitignored. **Never commit them.**
+- No authentication is enforced in local mode — the server trusts every request.
+  This is safe only because it's loopback-only.
+- Every query is recorded to `~/.nophi/audit-YYYY-MM-DD.log` (one JSON line per
+  query). Cell values are never logged — only the SQL preview, row count, and
+  redaction count.
+
+### Useful environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `NOPHI_PREWARM_L3` | `false` | Load the L3 ML model at startup. Without this, the first query that needs L3 blocks while the model downloads (~1.5GB on first run only) |
+| `NOPHI_DISABLE_L3` | `false` | Skip the L3 ML layer entirely. Use this in offline / air-gapped environments where the model can't be downloaded — L1 and L2 still run |
+| `NOPHI_AUDIT` | `true` | Set to `false` to disable the per-query audit log |
+| `NOPHI_AUDIT_LOG` | `~/.nophi/` | Override the audit log directory or full file path |
+| `NOPHI_PORT` | `8000` | Port to bind. Used by `scripts/start-local.sh` |
+
+---
+
+## Documentation
+
+- [Project reference](docs/project-reference.md) — full architecture, deployment modes, file layout
+- [Architecture](docs/architecture.md) — diagrams, redaction pipeline
+- [Redaction layers](docs/redaction-layers.md) — how L1/L2/L3 work, known gaps
+- [Database support](docs/database-support.md) — per-engine notes
+- [Read-only users](docs/read-only-users.md) — recommended DB grants
+- [MCP integration](docs/mcp-integration.md) — wiring up Cursor, Claude, etc.
+- [Development](docs/development.md) — testing, contributing
+
+---
+
+## Tests
 
 ```bash
-git remote add upstream git@github.com:fastapi/full-stack-fastapi-template.git
+# Run the local-mode test suite (target DBs in Docker, backend on host)
+bash scripts/test-local-mode.sh
+
+# Run unit tests only (no databases required)
+cd backend && uv run pytest tests/core/ tests/redaction/test_layer1.py tests/redaction/test_layer2.py tests/redaction/test_layer3.py -v
 ```
 
-- Push the code to your new repository:
+See [`CLAUDE.md`](CLAUDE.md) for the full set of dev commands.
 
-```bash
-git push -u origin master
-```
-
-### Update From the Original Template
-
-After cloning the repository, and after doing changes, you might want to get the latest changes from this original template.
-
-- Make sure you added the original repository as a remote, you can check it with:
-
-```bash
-git remote -v
-
-origin    git@github.com:octocat/my-full-stack.git (fetch)
-origin    git@github.com:octocat/my-full-stack.git (push)
-upstream    git@github.com:fastapi/full-stack-fastapi-template.git (fetch)
-upstream    git@github.com:fastapi/full-stack-fastapi-template.git (push)
-```
-
-- Pull the latest changes without merging:
-
-```bash
-git pull --no-commit upstream master
-```
-
-This will download the latest changes from this template without committing them, that way you can check everything is right before committing.
-
-- If there are conflicts, solve them in your editor.
-
-- Once you are done, commit the changes:
-
-```bash
-git merge --continue
-```
-
-### Configure
-
-You can then update configs in the `.env` files to customize your configurations.
-
-Before deploying it, make sure you change at least the values for:
-
-- `SECRET_KEY`
-- `FIRST_SUPERUSER_PASSWORD`
-- `POSTGRES_PASSWORD`
-
-You can (and should) pass these as environment variables from secrets.
-
-Read the [deployment.md](./deployment.md) docs for more details.
-
-### Generate Secret Keys
-
-Some environment variables in the `.env` file have a default value of `changethis`.
-
-You have to change them with a secret key, to generate secret keys you can run the following command:
-
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-
-Copy the content and use that as password / secret key. And run that again to generate another secure key.
-
-## How To Use It - Alternative With Copier
-
-This repository also supports generating a new project using [Copier](https://copier.readthedocs.io).
-
-It will copy all the files, ask you configuration questions, and update the `.env` files with your answers.
-
-### Install Copier
-
-You can install Copier with:
-
-```bash
-pip install copier
-```
-
-Or better, if you have [`pipx`](https://pipx.pypa.io/), you can run it with:
-
-```bash
-pipx install copier
-```
-
-**Note**: If you have `pipx`, installing copier is optional, you could run it directly.
-
-### Generate a Project With Copier
-
-Decide a name for your new project's directory, you will use it below. For example, `my-awesome-project`.
-
-Go to the directory that will be the parent of your project, and run the command with your project's name:
-
-```bash
-copier copy https://github.com/fastapi/full-stack-fastapi-template my-awesome-project --trust
-```
-
-If you have `pipx` and you didn't install `copier`, you can run it directly:
-
-```bash
-pipx run copier copy https://github.com/fastapi/full-stack-fastapi-template my-awesome-project --trust
-```
-
-**Note** the `--trust` option is necessary to be able to execute a [post-creation script](https://github.com/fastapi/full-stack-fastapi-template/blob/master/.copier/update_dotenv.py) that updates your `.env` files.
-
-### Input Variables
-
-Copier will ask you for some data, you might want to have at hand before generating the project.
-
-But don't worry, you can just update any of that in the `.env` files afterwards.
-
-The input variables, with their default values (some auto generated) are:
-
-- `project_name`: (default: `"FastAPI Project"`) The name of the project, shown to API users (in .env).
-- `stack_name`: (default: `"fastapi-project"`) The name of the stack used for Docker Compose labels and project name (no spaces, no periods) (in .env).
-- `secret_key`: (default: `"changethis"`) The secret key for the project, used for security, stored in .env, you can generate one with the method above.
-- `first_superuser`: (default: `"admin@example.com"`) The email of the first superuser (in .env).
-- `first_superuser_password`: (default: `"changethis"`) The password of the first superuser (in .env).
-- `smtp_host`: (default: "") The SMTP server host to send emails, you can set it later in .env.
-- `smtp_user`: (default: "") The SMTP server user to send emails, you can set it later in .env.
-- `smtp_password`: (default: "") The SMTP server password to send emails, you can set it later in .env.
-- `emails_from_email`: (default: `"info@example.com"`) The email account to send emails from, you can set it later in .env.
-- `postgres_password`: (default: `"changethis"`) The password for the PostgreSQL database, stored in .env, you can generate one with the method above.
-- `sentry_dsn`: (default: "") The DSN for Sentry, if you are using it, you can set it later in .env.
-
-## Backend Development
-
-Backend docs: [backend/README.md](./backend/README.md).
-
-## Frontend Development
-
-Frontend docs: [frontend/README.md](./frontend/README.md).
-
-## Deployment
-
-Deployment docs: [deployment.md](./deployment.md).
-
-## Development
-
-General development docs: [development.md](./development.md).
-
-This includes using Docker Compose, custom local domains, `.env` configurations, etc.
-
-## Release Notes
-
-Check the file [release-notes.md](./release-notes.md).
+---
 
 ## License
 
-The Full Stack FastAPI Template is licensed under the terms of the MIT license.
+[MIT](LICENSE). NOPHI bundles the `openai/privacy-filter` model (Apache 2.0).
+
+## Security
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).

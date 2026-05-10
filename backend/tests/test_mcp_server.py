@@ -66,8 +66,12 @@ def test_execute_query_tool_success(mock_executor, db: Session) -> None:
 @patch("app.redaction.executor.execute_and_redact", side_effect=Exception("DB connection failed"))
 def test_execute_query_tool_executor_error(mock_executor, db: Session) -> None:
     db_obj = create_random_database(db)
-    
+
     result = execute_query("SELECT * FROM users", str(db_obj.id))
-    
+
     assert "error" in result
-    assert result["error"] == "DB connection failed"
+    # Unsafe errors are sanitized — the raw message must NOT appear in the
+    # response. The audit log holds the full error text, keyed by error_id.
+    assert "DB connection failed" not in result["error"]
+    assert "Query execution failed" in result["error"]
+    assert "error_id=" in result["error"]

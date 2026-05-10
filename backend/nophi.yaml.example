@@ -3,7 +3,10 @@
 # Copy this file to nophi.yaml and edit it for your environment.
 # Start NOPHI in local mode:
 #
-#   LOCAL_MODE=true uvicorn app.main:app --host 0.0.0.0 --port 8000
+#   LOCAL_MODE=true uvicorn app.main:app --host 127.0.0.1 --port 8000
+#
+# Local mode binds to 127.0.0.1 (loopback only). Do NOT expose it to a public
+# interface — it has no authentication.
 #
 # Then point your AI client's MCP config at:  http://localhost:8000/mcp
 #

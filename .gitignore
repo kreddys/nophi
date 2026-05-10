@@ -6,3 +6,13 @@ node_modules/
 /blob-report/
 /playwright/.cache/
 .env
+
+# NOPHI local-mode artifacts (NEVER commit — these contain real DB credentials
+# and the encryption key that protects them).
+nophi.yaml
+*.nophi-key
+.nophi-key
+nophi.db
+nophi.db-journal
+nophi.db-wal
+nophi.db-shm

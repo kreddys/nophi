@@ -82,7 +82,11 @@ def test_execute_query_executor_error(
             headers=superuser_token_headers,
             json=data,
         )
-        
+
     assert response.status_code == 400
     content = response.json()
-    assert content["detail"] == "DB Error"
+    # Unsafe errors are sanitized — raw message must NOT appear in the
+    # response, but an error_id should be returned to look up the audit log.
+    assert "DB Error" not in content["detail"]
+    assert "Query execution failed" in content["detail"]
+    assert "error_id=" in content["detail"]

@@ -42,7 +42,7 @@ cp backend/nophi.yaml.example nophi.yaml
 
 # Start the MCP server
 cd backend
-LOCAL_MODE=true uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+LOCAL_MODE=true uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 On first start NOPHI auto-generates a Fernet encryption key and saves it to `.nophi-key` (chmod 600). The `nophi.yaml` is read and upserted into the SQLite governance DB (`nophi.db`). Point your MCP client at `http://localhost:8000/mcp` — no authentication required in local mode.
@@ -146,9 +146,21 @@ Target Databases (MySQL, PostgreSQL, MSSQL, Oracle, SQLite)
 | Governance DB | PostgreSQL (Docker) | SQLite (`nophi.db`) |
 | DB config | REST API + React UI | `nophi.yaml` |
 | Encryption key | `DB_ENCRYPTION_KEY` env var | Auto-generated `.nophi-key` |
-| MCP auth | JWT bearer token | None (open) |
+| MCP auth | JWT bearer token | None (open, loopback-only) |
 | Alembic migrations | Required | Not used (`create_all`) |
 | User accounts | Yes (`FIRST_SUPERUSER`) | Not required |
+
+### Local-mode environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LOCAL_MODE` | `false` | Enable local mode (SQLite governance, nophi.yaml config) |
+| `LOCAL_CONFIG_FILE` | `nophi.yaml` | Path to the YAML config |
+| `LOCAL_DB_PATH` | `nophi.db` | Path to the SQLite governance DB |
+| `NOPHI_PREWARM_L3` | `false` | Load the L3 model at startup (~1.5GB download on first run, ~10s load on subsequent runs). Avoids first-query latency at the cost of slower startup |
+| `NOPHI_DISABLE_L3` | `false` | Skip the L3 ML layer entirely (useful for offline / air-gapped environments). L1+L2 still run |
+| `NOPHI_AUDIT` | `true` | Append an entry to `~/.nophi/audit-YYYY-MM-DD.log` for every query |
+| `NOPHI_AUDIT_LOG` | `~/.nophi/` | Override the audit log directory or full file path |
 
 ### Redaction Pipeline
 
