@@ -8,12 +8,15 @@ description: Query healthcare databases through NOPHI's PHI redaction gateway. U
 NOPHI is a local redaction gateway running at `http://localhost:8000`. It sits
 between you and the target databases, ensuring PHI never appears in query results.
 
+`nophi.py` is a cross-platform CLI (Python stdlib only — no installs needed) in
+the same directory as this file. It works on Windows, macOS, and Linux.
+
 ## Before You Begin
 
 Verify the server is running:
 
 ```bash
-bash "$(dirname "$0")/../scripts/check.sh"
+python nophi.py check
 ```
 
 If NOPHI is not running, ask the developer to start it:
@@ -23,10 +26,16 @@ If NOPHI is not running, ask the developer to start it:
 bash scripts/start-local.sh
 ```
 
+On Windows (PowerShell or CMD):
+```powershell
+# From the NOPHI repo root backend\ directory
+$env:LOCAL_MODE="true"; uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
 ## Step 1 — List Available Databases
 
 ```bash
-bash "$(dirname "$0")/../scripts/list-databases.sh"
+python nophi.py list
 ```
 
 The output is a JSON array. Each entry has:
@@ -41,15 +50,21 @@ context (e.g. "patients DB" maps to a database with "patient" in its name).
 ## Step 2 — Execute a Query
 
 ```bash
-bash "$(dirname "$0")/../scripts/query.sh "<database-id>" "<sql>"
+python nophi.py query "<database-id>" "<sql>"
 ```
 
 Example:
 
 ```bash
-bash "$(dirname "$0")/../scripts/query.sh \
+python nophi.py query \
     "a1b2c3d4-e5f6-7890-abcd-ef1234567890" \
     "SELECT patient_id, diagnosis_code, admission_date FROM encounters LIMIT 20"
+```
+
+On Windows, use double quotes around the SQL and escape inner quotes if needed:
+
+```powershell
+python nophi.py query "a1b2c3d4-e5f6-7890-abcd-ef1234567890" "SELECT TOP 20 patient_id, diagnosis_code FROM encounters"
 ```
 
 ### Query rules
@@ -72,35 +87,26 @@ bash "$(dirname "$0")/../scripts/query.sh \
 
 ## Understanding Results
 
-The response JSON contains:
+The CLI prints results as an aligned table followed by a summary line:
 
-```json
-{
-  "columns": ["patient_id", "diagnosis_code", "admission_date"],
-  "rows": [
-    [12345, "J18.9", "2024-03-15"],
-    [12346, "[REDACTED]", "2024-03-16"]
-  ],
-  "row_count": 2,
-  "redacted_count": 1,
-  "redacted_by": {
-    "l1_rules": 0,
-    "l2_regex": 1,
-    "l3_model": 0
-  }
-}
+```
+patient_id | diagnosis_code | admission_date
+-----------+----------------+---------------
+12345      | J18.9          | 2024-03-15
+12346      | [REDACTED]     | 2024-03-16
+
+Rows: 2  |  Redacted cells: 1 (L2=1)
 ```
 
 - **`[REDACTED]`** values are PHI that NOPHI replaced. The original value is
   never sent to the AI model.
-- **`redacted_count`** — total cells redacted across all three layers.
-- **`redacted_by`** — breakdown by layer:
-  - `l1_rules` — matched a `RedactionRule` in nophi.yaml (exact table+column)
-  - `l2_regex` — matched a PHI pattern (SSN, credit card, phone, email, date)
-  - `l3_model` — caught by the ML privacy-filter model (names, addresses, etc.)
+- **Redacted cells** — total cells redacted; breakdown by layer in parentheses:
+  - `L1` — matched a `RedactionRule` in nophi.yaml (exact table+column)
+  - `L2` — matched a PHI pattern (SSN, credit card, phone, email, date)
+  - `L3` — caught by the ML privacy-filter model (names, addresses, etc.)
 
 If the developer asks "why was X redacted?", explain the three-layer system and
-which layer caught it (from `redacted_by`).
+which layer caught it.
 
 If a value the developer needs is redacted, they should:
 1. Work with the redacted representation (e.g., count rows, compute aggregates)
@@ -110,9 +116,6 @@ If a value the developer needs is redacted, they should:
 ## Explore the Schema
 
 Before writing a query, inspect the schema if you are unfamiliar with the database.
-NOPHI exposes schema tools when connected via MCP. If the developer's AI client
-supports MCP, these tools are available automatically. When using this skill
-(non-MCP path), use the query endpoint to introspect the schema:
 
 **MySQL / PostgreSQL / SQLite — list tables:**
 ```sql
@@ -176,13 +179,26 @@ GROUP BY d.department_name
 ORDER BY encounter_count DESC
 ```
 
+## Custom Server URL
+
+If NOPHI runs on a non-default port or host, set the `NOPHI_URL` environment variable:
+
+```bash
+# macOS / Linux
+NOPHI_URL=http://localhost:9000 python nophi.py list
+
+# Windows PowerShell
+$env:NOPHI_URL="http://localhost:9000"; python nophi.py list
+```
+
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `Connection refused` on check | NOPHI not running | `bash scripts/start-local.sh` in NOPHI repo |
-| `Database not found` error | Wrong database ID | Re-run list-databases.sh and use the correct UUID |
+| `Connection error` on check | NOPHI not running | Start it — see "Before You Begin" |
+| `Database not found` error | Wrong database ID | Re-run `python nophi.py list` and use the correct UUID |
 | `Only SELECT statements are allowed` | Query contains write SQL | Rewrite as SELECT |
 | All rows have `[REDACTED]` | Redaction rules cover entire table | Use aggregation queries |
 | Empty results | Table is empty or filter too narrow | Widen WHERE clause or check table name |
 | `ORA-xxxxx` Oracle error | Oracle-specific syntax | Use Oracle dialect (FETCH FIRST, ROWNUM) |
+| `python: command not found` (macOS/Linux) | Use `python3` | Replace `python` with `python3` in commands |
