@@ -2,6 +2,7 @@ import secrets
 import warnings
 from typing import Annotated, Any, Literal
 
+from cryptography.fernet import Fernet
 from pydantic import (
     AnyUrl,
     BeforeValidator,
@@ -9,6 +10,7 @@ from pydantic import (
     HttpUrl,
     PostgresDsn,
     computed_field,
+    field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -48,25 +50,36 @@ class Settings(BaseSettings):
             self.FRONTEND_HOST
         ]
 
-    PROJECT_NAME: str
+    PROJECT_NAME: str = "NOPHI"
     SENTRY_DSN: HttpUrl | None = None
-    POSTGRES_SERVER: str
+
+    # ── Local mode ────────────────────────────────────────────────────────────
+    # When LOCAL_MODE=true, NOPHI uses SQLite as the governance DB and reads
+    # target databases from nophi.yaml.  No Docker or PostgreSQL required.
+    LOCAL_MODE: bool = False
+    LOCAL_DB_PATH: str = "nophi.db"
+    LOCAL_CONFIG_FILE: str = "nophi.yaml"
+
+    # ── PostgreSQL (governance DB — not needed in local mode) ─────────────────
+    POSTGRES_SERVER: str = ""
     POSTGRES_PORT: int = 5432
-    POSTGRES_USER: str
+    POSTGRES_USER: str = ""
     POSTGRES_PASSWORD: str = ""
     POSTGRES_DB: str = ""
 
     @computed_field  # type: ignore[prop-decorator]
     @property
-    def SQLALCHEMY_DATABASE_URI(self) -> PostgresDsn:
-        return PostgresDsn.build(
+    def SQLALCHEMY_DATABASE_URI(self) -> str:
+        if self.LOCAL_MODE:
+            return f"sqlite:///{self.LOCAL_DB_PATH}"
+        return str(PostgresDsn.build(
             scheme="postgresql+psycopg",
             username=self.POSTGRES_USER,
             password=self.POSTGRES_PASSWORD,
             host=self.POSTGRES_SERVER,
             port=self.POSTGRES_PORT,
             path=self.POSTGRES_DB,
-        )
+        ))
 
     SMTP_TLS: bool = True
     SMTP_SSL: bool = False
@@ -91,8 +104,38 @@ class Settings(BaseSettings):
         return bool(self.SMTP_HOST and self.EMAILS_FROM_EMAIL)
 
     EMAIL_TEST_USER: EmailStr = "test@example.com"
-    FIRST_SUPERUSER: EmailStr
-    FIRST_SUPERUSER_PASSWORD: str
+
+    # Optional in local mode (no user account system needed)
+    FIRST_SUPERUSER: EmailStr | None = None
+    FIRST_SUPERUSER_PASSWORD: str | None = None
+
+    # Fernet key for target database credential encryption.
+    # In local mode, leave blank — NOPHI auto-generates and stores it in
+    # .nophi-key on first startup.
+    DB_ENCRYPTION_KEY: str = ""
+
+    @field_validator("DB_ENCRYPTION_KEY")
+    @classmethod
+    def _validate_fernet_key(cls, v: str) -> str:
+        if not v:
+            return v  # empty = will be auto-generated at startup in local mode
+        try:
+            Fernet(v.encode())
+        except Exception as exc:
+            raise ValueError(
+                "DB_ENCRYPTION_KEY must be a valid Fernet key. "
+                "Generate one with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
+            ) from exc
+        return v
+
+    # When true, the /databases create and update endpoints verify that the
+    # supplied credentials only have SELECT access on the target database.
+    ENFORCE_DB_READONLY_CHECK: bool = False
+
+    # When true, the /rules create and update endpoints verify that the
+    # table_name and column_name specified in a RedactionRule actually exist
+    # on the target database.
+    ENFORCE_RULE_SCHEMA_CHECK: bool = False
 
     def _check_default_secret(self, var_name: str, value: str | None) -> None:
         if value == "changethis":
@@ -107,13 +150,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _enforce_non_default_secrets(self) -> Self:
+        if self.LOCAL_MODE:
+            return self  # secrets are auto-managed in local mode
         self._check_default_secret("SECRET_KEY", self.SECRET_KEY)
         self._check_default_secret("POSTGRES_PASSWORD", self.POSTGRES_PASSWORD)
         self._check_default_secret(
             "FIRST_SUPERUSER_PASSWORD", self.FIRST_SUPERUSER_PASSWORD
         )
-
+        self._check_default_secret("DB_ENCRYPTION_KEY", self.DB_ENCRYPTION_KEY)
         return self
 
 
-settings = Settings()  # type: ignore
+settings = Settings()

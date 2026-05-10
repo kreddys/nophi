@@ -251,6 +251,468 @@ export const PrivateUserCreateSchema = {
     title: 'PrivateUserCreate'
 } as const;
 
+export const QueryRequestSchema = {
+    properties: {
+        database_id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Database Id'
+        },
+        sql: {
+            type: 'string',
+            title: 'Sql'
+        },
+        max_rows: {
+            type: 'integer',
+            maximum: 1000,
+            title: 'Max Rows',
+            default: 100
+        }
+    },
+    type: 'object',
+    required: ['database_id', 'sql'],
+    title: 'QueryRequest'
+} as const;
+
+export const QueryResultSchema = {
+    properties: {
+        columns: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Columns'
+        },
+        rows: {
+            items: {
+                additionalProperties: true,
+                type: 'object'
+            },
+            type: 'array',
+            title: 'Rows'
+        },
+        row_count: {
+            type: 'integer',
+            title: 'Row Count'
+        },
+        redacted_count: {
+            type: 'integer',
+            title: 'Redacted Count'
+        }
+    },
+    type: 'object',
+    required: ['columns', 'rows', 'row_count', 'redacted_count'],
+    title: 'QueryResult'
+} as const;
+
+export const RedactionRuleCreateSchema = {
+    properties: {
+        table_name: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Table Name'
+        },
+        column_name: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Column Name'
+        },
+        phi_type: {
+            type: 'string',
+            maxLength: 100,
+            title: 'Phi Type'
+        },
+        is_active: {
+            type: 'boolean',
+            title: 'Is Active',
+            default: true
+        },
+        database_id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Database Id'
+        }
+    },
+    type: 'object',
+    required: ['table_name', 'column_name', 'phi_type', 'database_id'],
+    title: 'RedactionRuleCreate'
+} as const;
+
+export const RedactionRulePublicSchema = {
+    properties: {
+        table_name: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Table Name'
+        },
+        column_name: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Column Name'
+        },
+        phi_type: {
+            type: 'string',
+            maxLength: 100,
+            title: 'Phi Type'
+        },
+        is_active: {
+            type: 'boolean',
+            title: 'Is Active',
+            default: true
+        },
+        id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Id'
+        },
+        database_id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Database Id'
+        },
+        created_at: {
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'date-time'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Created At'
+        }
+    },
+    type: 'object',
+    required: ['table_name', 'column_name', 'phi_type', 'id', 'database_id'],
+    title: 'RedactionRulePublic'
+} as const;
+
+export const RedactionRuleUpdateSchema = {
+    properties: {
+        table_name: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 255
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Table Name'
+        },
+        column_name: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 255
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Column Name'
+        },
+        phi_type: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 100
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Phi Type'
+        },
+        is_active: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Is Active'
+        }
+    },
+    type: 'object',
+    title: 'RedactionRuleUpdate'
+} as const;
+
+export const RedactionRulesPublicSchema = {
+    properties: {
+        data: {
+            items: {
+                '$ref': '#/components/schemas/RedactionRulePublic'
+            },
+            type: 'array',
+            title: 'Data'
+        },
+        count: {
+            type: 'integer',
+            title: 'Count'
+        }
+    },
+    type: 'object',
+    required: ['data', 'count'],
+    title: 'RedactionRulesPublic'
+} as const;
+
+export const TargetDatabaseCreateSchema = {
+    properties: {
+        name: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Name'
+        },
+        db_type: {
+            type: 'string',
+            maxLength: 50,
+            title: 'Db Type',
+            default: 'mysql'
+        },
+        host: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Host'
+        },
+        port: {
+            type: 'integer',
+            title: 'Port',
+            default: 3306
+        },
+        database_name: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Database Name'
+        },
+        username: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Username'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 500
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Description'
+        },
+        is_active: {
+            type: 'boolean',
+            title: 'Is Active',
+            default: true
+        },
+        password: {
+            type: 'string',
+            title: 'Password'
+        }
+    },
+    type: 'object',
+    required: ['name', 'host', 'database_name', 'username', 'password'],
+    title: 'TargetDatabaseCreate'
+} as const;
+
+export const TargetDatabasePublicSchema = {
+    properties: {
+        name: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Name'
+        },
+        db_type: {
+            type: 'string',
+            maxLength: 50,
+            title: 'Db Type',
+            default: 'mysql'
+        },
+        host: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Host'
+        },
+        port: {
+            type: 'integer',
+            title: 'Port',
+            default: 3306
+        },
+        database_name: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Database Name'
+        },
+        username: {
+            type: 'string',
+            maxLength: 255,
+            title: 'Username'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 500
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Description'
+        },
+        is_active: {
+            type: 'boolean',
+            title: 'Is Active',
+            default: true
+        },
+        id: {
+            type: 'string',
+            format: 'uuid',
+            title: 'Id'
+        },
+        created_at: {
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'date-time'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Created At'
+        }
+    },
+    type: 'object',
+    required: ['name', 'host', 'database_name', 'username', 'id'],
+    title: 'TargetDatabasePublic'
+} as const;
+
+export const TargetDatabaseUpdateSchema = {
+    properties: {
+        name: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 255
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Name'
+        },
+        host: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 255
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Host'
+        },
+        port: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Port'
+        },
+        database_name: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 255
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Database Name'
+        },
+        username: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 255
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Username'
+        },
+        password: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Password'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    maxLength: 500
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Description'
+        },
+        is_active: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Is Active'
+        }
+    },
+    type: 'object',
+    title: 'TargetDatabaseUpdate'
+} as const;
+
+export const TargetDatabasesPublicSchema = {
+    properties: {
+        data: {
+            items: {
+                '$ref': '#/components/schemas/TargetDatabasePublic'
+            },
+            type: 'array',
+            title: 'Data'
+        },
+        count: {
+            type: 'integer',
+            title: 'Count'
+        }
+    },
+    type: 'object',
+    required: ['data', 'count'],
+    title: 'TargetDatabasesPublic'
+} as const;
+
 export const TokenSchema = {
     properties: {
         access_token: {

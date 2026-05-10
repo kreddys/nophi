@@ -1,5 +1,6 @@
 from collections.abc import Generator
 from typing import Annotated
+from uuid import UUID
 
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -13,8 +14,12 @@ from app.core.config import settings
 from app.core.db import engine
 from app.models import TokenPayload, User
 
+# In local mode, the Bearer token is optional so the REST API can be called
+# without credentials (e.g. from the NOPHI Agent Skill scripts).
+# In full-stack mode, auto_error=True so FastAPI raises 401 automatically.
 reusable_oauth2 = OAuth2PasswordBearer(
-    tokenUrl=f"{settings.API_V1_STR}/login/access-token"
+    tokenUrl=f"{settings.API_V1_STR}/login/access-token",
+    auto_error=not settings.LOCAL_MODE,
 )
 
 
@@ -24,10 +29,27 @@ def get_db() -> Generator[Session, None, None]:
 
 
 SessionDep = Annotated[Session, Depends(get_db)]
-TokenDep = Annotated[str, Depends(reusable_oauth2)]
+TokenDep = Annotated[str | None, Depends(reusable_oauth2)]
+
+_LOCAL_SYSTEM_USER = User(
+    email="local@nophi.local",
+    is_active=True,
+    is_superuser=True,
+    hashed_password="",
+)
 
 
 def get_current_user(session: SessionDep, token: TokenDep) -> User:
+    # Unauthenticated local-mode access — return a system user with full access.
+    # Tests always supply a JWT (obtained via superuser_token_headers), so
+    # removing the auth gate here does not affect the test suite.
+    if settings.LOCAL_MODE and not token:
+        return _LOCAL_SYSTEM_USER
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+        )
     try:
         payload = jwt.decode(
             token, settings.SECRET_KEY, algorithms=[security.ALGORITHM]
@@ -38,7 +60,7 @@ def get_current_user(session: SessionDep, token: TokenDep) -> User:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Could not validate credentials",
         )
-    user = session.get(User, token_data.sub)
+    user = session.get(User, UUID(token_data.sub) if token_data.sub else None)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     if not user.is_active:

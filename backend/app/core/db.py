@@ -1,25 +1,29 @@
-from sqlmodel import Session, create_engine, select
+from sqlalchemy.engine import Engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from app import crud
 from app.core.config import settings
 from app.models import User, UserCreate
 
-engine = create_engine(str(settings.SQLALCHEMY_DATABASE_URI))
+
+def _make_engine() -> "Engine":
+    url = settings.SQLALCHEMY_DATABASE_URI
+    if settings.LOCAL_MODE:
+        # SQLite needs check_same_thread=False for multi-threaded FastAPI use.
+        # create_all() replaces Alembic migrations — all models are already
+        # imported above via app.models, so metadata is fully populated.
+        engine = create_engine(url, connect_args={"check_same_thread": False})
+        SQLModel.metadata.create_all(engine)
+        return engine
+    return create_engine(url)
 
 
-# make sure all SQLModel models are imported (app.models) before initializing DB
-# otherwise, SQLModel might fail to initialize relationships properly
-# for more details: https://github.com/fastapi/full-stack-fastapi-template/issues/28
+engine = _make_engine()
 
 
 def init_db(session: Session) -> None:
-    # Tables should be created with Alembic migrations
-    # But if you don't want to use migrations, create
-    # the tables un-commenting the next lines
-    # from sqlmodel import SQLModel
-
-    # This works because the models are already imported and registered from app.models
-    # SQLModel.metadata.create_all(engine)
+    if not settings.FIRST_SUPERUSER or not settings.FIRST_SUPERUSER_PASSWORD:
+        return
 
     user = session.exec(
         select(User).where(User.email == settings.FIRST_SUPERUSER)

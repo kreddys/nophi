@@ -87,6 +87,23 @@ services:
       SMTP_TLS: "false"
       EMAILS_FROM_EMAIL: "noreply@example.com"
 
+  mysql:
+    image: mysql:8.4
+    restart: "no"
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: nophi_test
+      MYSQL_USER: nophi
+      MYSQL_PASSWORD: nophi_test
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-pnophi_test"]
+      interval: 10s
+      retries: 5
+      start_period: 30s
+
   mailcatcher:
     image: schickling/mailcatcher
     ports:
@@ -128,6 +145,40 @@ services:
       - ./frontend/test-results:/app/frontend/test-results
     ports:
       - 9323:9323
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: "no"
+    ports:
+      - "1433:1433"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Nophi_test_123!"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Nophi_test_123!' -Q 'SELECT 1' -b -C"]
+      interval: 10s
+      retries: 10
+      start_period: 30s
+      timeout: 10s
+
+  oracle:
+    image: gvenzl/oracle-free:slim
+    restart: "no"
+    ports:
+      - "1521:1521"
+    environment:
+      ORACLE_PASSWORD: "nophi_test"
+      APP_USER: "nophi"
+      APP_USER_PASSWORD: "nophi_test"
+    healthcheck:
+      test: ["CMD", "/opt/oracle/healthcheck.sh"]
+      interval: 15s
+      retries: 20
+      start_period: 120s
+      timeout: 15s
+
+volumes:
+  mysql-data:
 
 networks:
   traefik-public:

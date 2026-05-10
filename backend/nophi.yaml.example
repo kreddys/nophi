@@ -1,0 +1,110 @@
+# nophi.yaml — local NOPHI configuration
+#
+# Copy this file to nophi.yaml and edit it for your environment.
+# Start NOPHI in local mode:
+#
+#   LOCAL_MODE=true uvicorn app.main:app --host 127.0.0.1 --port 8000
+#
+# Local mode binds to 127.0.0.1 (loopback only). Do NOT expose it to a public
+# interface — it has no authentication.
+#
+# Then point your AI client's MCP config at:  http://localhost:8000/mcp
+#
+# Password values support ${ENV_VAR} interpolation — the placeholder is
+# replaced at startup with the value of the named environment variable.
+# This keeps plaintext passwords out of the config file.
+
+databases:
+    # ── SQL Server with Windows Integrated Authentication ─────────────────────
+    # No username or password needed — NOPHI uses the OS process identity
+    # (Kerberos/NTLM). Works when NOPHI runs on a domain-joined Windows host.
+  - name: Claims DB
+    db_type: mssql
+    host: sqlserver.corp.example.com
+    port: 1433
+    database: ClaimsDatabase
+    auth_type: windows_integrated
+    description: Production claims database
+
+    # ── SQL Server with stored credentials ────────────────────────────────────
+  - name: Archive DB
+    db_type: mssql
+    host: sqlserver.corp.example.com
+    port: 1433
+    database: ArchiveDatabase
+    auth_type: stored
+    username: nophi_ro
+    password: "${ARCHIVE_DB_PASSWORD}"
+    description: Historical claims archive
+
+    # ── PostgreSQL ─────────────────────────────────────────────────────────────
+  - name: Patient Registry
+    db_type: postgresql
+    host: localhost
+    port: 5432
+    database: patients
+    username: nophi_ro
+    password: "${PG_PASSWORD}"
+    description: Patient master registry
+
+    # ── MySQL ──────────────────────────────────────────────────────────────────
+  - name: Billing DB
+    db_type: mysql
+    host: localhost
+    port: 3306
+    database: billing
+    username: nophi_ro
+    password: "${MYSQL_PASSWORD}"
+    description: Billing and payments
+
+    # ── Oracle ─────────────────────────────────────────────────────────────────
+  - name: Legacy Oracle
+    db_type: oracle
+    host: oracle.corp.example.com
+    port: 1521
+    database: ORCLPDB1          # Oracle service name
+    username: nophi_ro
+    password: "${ORACLE_PASSWORD}"
+    description: Legacy clinical data warehouse
+
+    # ── SQLite (file-based, no auth) ──────────────────────────────────────────
+  - name: Local Test DB
+    db_type: sqlite
+    host: ""
+    port: 0
+    database: /path/to/local.db  # absolute path to the SQLite file
+    description: Local development database
+
+# Redaction rules — define which columns contain PHI.
+# These supplement the regex (L2) and ML (L3) layers.
+# Specify the database name, table, column, and PHI type.
+redaction_rules:
+  - database: Claims DB
+    table: Patients
+    column: SSN
+    phi_type: SSN
+
+  - database: Claims DB
+    table: Patients
+    column: FirstName
+    phi_type: NAME
+
+  - database: Claims DB
+    table: Patients
+    column: LastName
+    phi_type: NAME
+
+  - database: Claims DB
+    table: Patients
+    column: DateOfBirth
+    phi_type: DOB
+
+  - database: Patient Registry
+    table: patients
+    column: ssn
+    phi_type: SSN
+
+  - database: Patient Registry
+    table: patients
+    column: email
+    phi_type: EMAIL
