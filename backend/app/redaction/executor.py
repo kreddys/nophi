@@ -110,8 +110,8 @@ def _build_engine(db: TargetDatabase):  # type: ignore[no-untyped-def]
     if db.db_type == "mssql":
         connect_args["timeout"] = 10
         connect_args["login_timeout"] = 10
-    elif db.db_type != "oracle":
-        # oracledb does not accept connect_timeout as a connect_arg
+    elif db.db_type not in ("oracle", "sqlite"):
+        # oracledb and sqlite do not accept connect_timeout as a connect_arg
         connect_args["connect_timeout"] = 10
 
     if db.db_type == "mysql":
