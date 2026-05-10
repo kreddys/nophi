@@ -40,7 +40,7 @@ Most users want **local mode**. The rest of this README focuses on it.
 **Prerequisites:** [uv](https://docs.astral.sh/uv/) and Python 3.10+.
 
 ```bash
-git clone <this-repo>
+git clone https://github.com/kreddys/nophi.git
 cd nophi
 
 # 1. Configure databases and redaction rules
@@ -141,7 +141,9 @@ example including Windows Integrated Auth for SQL Server.
 - [Database support](docs/database-support.md) — per-engine notes
 - [Read-only users](docs/read-only-users.md) — recommended DB grants
 - [MCP integration](docs/mcp-integration.md) — wiring up Cursor, Claude, etc.
+- [Operations](docs/operations.md) — backups, key rotation, audit-log inspection
 - [Development](docs/development.md) — testing, contributing
+- [Changelog](CHANGELOG.md) — release history
 
 ---
 

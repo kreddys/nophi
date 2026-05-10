@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlmodel import Session, select
 
 from app.models import RedactionRule, TargetDatabase
@@ -59,6 +59,21 @@ class _LocalConfig(BaseModel):
     databases: list[_DatabaseEntry] = []
     redaction_rules: list[_RuleEntry] = []
 
+    @model_validator(mode="after")
+    def _no_duplicate_database_names(self) -> _LocalConfig:
+        seen: set[str] = set()
+        duplicates: list[str] = []
+        for db in self.databases:
+            if db.name in seen:
+                duplicates.append(db.name)
+            seen.add(db.name)
+        if duplicates:
+            unique_dups = sorted(set(duplicates))
+            raise ValueError(
+                f"duplicate database name(s): {', '.join(repr(n) for n in unique_dups)}"
+            )
+        return self
+
 
 _ENV_VAR_RE = re.compile(r"\$\{([^}]+)\}")
 
@@ -85,17 +100,34 @@ def load_or_create_encryption_key(key_file: Path) -> str:
     return key
 
 
-def _interpolate(value: Any) -> Any:
-    """Replace ${VAR} placeholders with environment variable values."""
+class _InterpolationContext:
+    """Tracks env-var names referenced in nophi.yaml that aren't set.
+
+    Collected across the whole config so the user gets one clean error
+    listing all missing variables instead of failing on the first one.
+    """
+
+    def __init__(self) -> None:
+        self.missing: set[str] = set()
+
+    def replace(self, match: re.Match[str]) -> str:
+        var = match.group(1)
+        val = os.environ.get(var)
+        if val is None:
+            self.missing.add(var)
+            return match.group(0)  # leave placeholder; we'll error after collection
+        return val
+
+
+def _interpolate(value: Any, ctx: _InterpolationContext) -> Any:
+    """Replace ${VAR} placeholders, tracking missing vars in ctx."""
     if not isinstance(value, str):
         return value
-    return _ENV_VAR_RE.sub(
-        lambda m: os.environ.get(m.group(1), m.group(0)), value
-    )
+    return _ENV_VAR_RE.sub(ctx.replace, value)
 
 
-def _interpolate_dict(d: dict[str, Any]) -> dict[str, Any]:
-    return {k: _interpolate(v) for k, v in d.items()}
+def _interpolate_dict(d: dict[str, Any], ctx: _InterpolationContext) -> dict[str, Any]:
+    return {k: _interpolate(v, ctx) for k, v in d.items()}
 
 
 def seed_from_config(config_path: Path, session: Session) -> None:
@@ -116,12 +148,20 @@ def seed_from_config(config_path: Path, session: Session) -> None:
             f"Failed to parse {config_path}: {exc}"
         ) from exc
 
-    # Interpolate ${ENV_VAR} BEFORE validation so missing env vars can still
-    # be detected as the placeholder string and validation passes.
+    # Interpolate ${ENV_VAR} BEFORE validation. We collect every missing
+    # env-var reference into a single error so the user sees all of them
+    # at once instead of having to fix-and-retry one at a time.
+    ctx = _InterpolationContext()
     interpolated: dict[str, Any] = {
-        "databases": [_interpolate_dict(d) for d in raw.get("databases", [])],
-        "redaction_rules": [_interpolate_dict(r) for r in raw.get("redaction_rules", [])],
+        "databases": [_interpolate_dict(d, ctx) for d in raw.get("databases", [])],
+        "redaction_rules": [_interpolate_dict(r, ctx) for r in raw.get("redaction_rules", [])],
     }
+    if ctx.missing:
+        names = ", ".join(sorted(ctx.missing))
+        raise ConfigError(
+            f"{config_path.name} references undefined environment variable(s): {names}. "
+            "Export them before starting NOPHI, or remove the ${...} placeholder."
+        )
 
     try:
         config = _LocalConfig.model_validate(interpolated)

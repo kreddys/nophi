@@ -11,6 +11,7 @@ Welcome to the NOPHI (No PHI) documentation. NOPHI is a secure MCP gateway for h
 - **[MCP Integration](mcp-integration.md)**: Using NOPHI with Cursor, Claude, and other AI agents.
 - **[Database Support & Security](database-support.md)**: Details on MySQL, Postgres, MSSQL, Oracle, and credential safety.
 - **[Setting Up Read-Only Users](read-only-users.md)**: Per-dialect SQL for creating minimal read-only credentials and enabling the built-in privilege check.
+- **[Operations](operations.md)**: Backups, key rotation, audit-log inspection, and recovery procedures.
 - **[Development & Testing](development.md)**: Setup, testing, and contribution guides.
 
 ## Quick Start

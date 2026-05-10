@@ -35,14 +35,19 @@ $env:LOCAL_MODE="true"; uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ## Step 1 — List Available Databases
 
 ```bash
-python nophi.py list
+python nophi.py list                # aligned table (default)
+python nophi.py list --json         # full JSON array
 ```
 
-The output is a JSON array. Each entry has:
+The default table view shows `name`, `db_type`, `is_active`, and `id`. Use
+`--json` to see every field (description, host, port, username, …).
+
+Each entry has:
 - `id` — UUID used in all query calls
 - `name` — human-readable name from nophi.yaml
 - `db_type` — mysql | postgresql | mssql | oracle | sqlite
-- `description` — optional description set in nophi.yaml
+- `is_active` — `false` if the database was removed from nophi.yaml; queries against it will return 404
+- `description` — optional description set in nophi.yaml (JSON view only)
 
 Ask the developer which database to use if there is more than one, or infer from
 context (e.g. "patients DB" maps to a database with "patient" in its name).
@@ -50,7 +55,9 @@ context (e.g. "patients DB" maps to a database with "patient" in its name).
 ## Step 2 — Execute a Query
 
 ```bash
-python nophi.py query "<database-id>" "<sql>"
+python nophi.py query "<database-id>" "<sql>"            # inline SQL
+python nophi.py query "<database-id>" --file query.sql   # from a file
+cat query.sql | python nophi.py query "<database-id>" -  # from stdin
 ```
 
 Example:
@@ -61,10 +68,16 @@ python nophi.py query \
     "SELECT patient_id, diagnosis_code, admission_date FROM encounters LIMIT 20"
 ```
 
-On Windows, use double quotes around the SQL and escape inner quotes if needed:
+For long or multi-line SQL, prefer `--file`:
+
+```bash
+python nophi.py query "a1b2c3d4-..." --file analysis.sql
+```
+
+On Windows, use double quotes around inline SQL and escape inner quotes if needed:
 
 ```powershell
-python nophi.py query "a1b2c3d4-e5f6-7890-abcd-ef1234567890" "SELECT TOP 20 patient_id, diagnosis_code FROM encounters"
+python nophi.py query "a1b2c3d4-..." "SELECT TOP 20 patient_id FROM encounters"
 ```
 
 ### Query rules

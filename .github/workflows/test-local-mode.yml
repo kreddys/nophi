@@ -1,0 +1,42 @@
+name: Test Local Mode
+
+# Runs the same backend test suite as `test-backend.yml`, but exercises the
+# *local mode* path: backend on the host (with SQLite governance DB), Docker
+# only for the four target databases. This catches regressions specific to
+# the local-mode code (nophi.yaml seeding, OAuth bypass, audit log, etc.)
+# that the in-container Docker test doesn't exercise.
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    types:
+      - opened
+      - synchronize
+
+jobs:
+  test-local-mode:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.10"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+
+      - name: Install dependencies
+        run: uv sync --frozen
+        working-directory: backend
+
+      - name: Run local-mode test suite
+        run: bash scripts/test-local-mode.sh
+        env:
+          # Skip Oracle in CI — gvenzl/oracle-free image is ~2GB and takes
+          # 3-7 min to become healthy; tests auto-skip when unreachable.
+          NOPHI_CI_SKIP_ORACLE: "true"

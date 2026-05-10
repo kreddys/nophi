@@ -26,17 +26,28 @@ def _audit_enabled() -> bool:
     return os.environ.get("NOPHI_AUDIT", "true").lower() not in ("false", "0", "no")
 
 
+def _restrict(path: Path, mode: int) -> None:
+    """Best-effort chmod. No-op on Windows (POSIX bits don't apply there)."""
+    try:
+        path.chmod(mode)
+    except OSError:
+        pass
+
+
 def _log_dir() -> Path:
     custom = os.environ.get("NOPHI_AUDIT_LOG")
     if custom:
         path = Path(custom).expanduser()
         if path.suffix:  # treat as a file path
             path.parent.mkdir(parents=True, exist_ok=True)
+            _restrict(path.parent, 0o700)
             return path
         path.mkdir(parents=True, exist_ok=True)
+        _restrict(path, 0o700)
         return path
     default = Path.home() / ".nophi"
     default.mkdir(parents=True, exist_ok=True)
+    _restrict(default, 0o700)
     return default
 
 
@@ -44,7 +55,7 @@ def _log_path() -> Path:
     base = _log_dir()
     if base.is_file() or (not base.is_dir() and base.suffix):
         return base
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     return base / f"audit-{today}.log"
 
 
@@ -87,9 +98,13 @@ def log_query(
 
     try:
         line = json.dumps(record, ensure_ascii=False) + "\n"
+        log_path = _log_path()
+        new_file = not log_path.exists()
         with _lock:
-            with _log_path().open("a", encoding="utf-8") as f:
+            with log_path.open("a", encoding="utf-8") as f:
                 f.write(line)
+        if new_file:
+            _restrict(log_path, 0o600)
     except OSError:
         # Audit-log write failure must never block a query response.
         pass

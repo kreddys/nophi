@@ -48,9 +48,15 @@ trap cleanup EXIT
 echo "Tearing down all project containers and volumes..."
 $COMPOSE down -v --remove-orphans 2>/dev/null || true
 
-# ── Start only the four target DB containers ──────────────────────────────────
-echo "Starting target database containers (db, mysql, sqlserver, oracle)..."
-$COMPOSE up -d db mysql sqlserver oracle
+# ── Start only the target DB containers ──────────────────────────────────────
+# CI environments can set NOPHI_CI_SKIP_ORACLE=true to skip the slow Oracle
+# bring-up (~5-7 min); tests for unreachable engines auto-skip.
+DB_SERVICES="db mysql sqlserver"
+if [ "${NOPHI_CI_SKIP_ORACLE:-false}" != "true" ]; then
+    DB_SERVICES="$DB_SERVICES oracle"
+fi
+echo "Starting target database containers ($DB_SERVICES)..."
+$COMPOSE up -d $DB_SERVICES
 
 # ── Wait for each container to become healthy ─────────────────────────────────
 # Health status is "healthy" when a healthcheck is defined.
@@ -98,7 +104,9 @@ echo "Waiting for databases to be ready..."
 wait_healthy db          120   # PostgreSQL — fast
 wait_healthy mysql       120   # MySQL — fast
 wait_healthy sqlserver   120   # MSSQL — moderate
-wait_healthy oracle      420   # Oracle — slow (fresh volume init takes 5-7 min)
+if [ "${NOPHI_CI_SKIP_ORACLE:-false}" != "true" ]; then
+    wait_healthy oracle  420   # Oracle — slow (fresh volume init takes 5-7 min)
+fi
 
 # ── Seed target databases ─────────────────────────────────────────────────────
 cd "$BACKEND_DIR"
@@ -115,7 +123,9 @@ seed_db() {
 seed_db "MySQL"      "mysql+pymysql://root:nophi_test@127.0.0.1:3306/intake_db"
 seed_db "PostgreSQL" "postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:5432/intake_db"
 seed_db "SQL Server" "mssql+pymssql://sa:Nophi_test_123!@127.0.0.1:1433/intake_db"
-seed_db "Oracle"     "oracle+oracledb://nophi:nophi_test@127.0.0.1:1521/?service_name=FREEPDB1"
+if [ "${NOPHI_CI_SKIP_ORACLE:-false}" != "true" ]; then
+    seed_db "Oracle" "oracle+oracledb://nophi:nophi_test@127.0.0.1:1521/?service_name=FREEPDB1"
+fi
 
 # ── Run the full test suite in LOCAL_MODE ─────────────────────────────────────
 echo ""
