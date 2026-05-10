@@ -154,6 +154,12 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "Nophi_test_123!"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Nophi_test_123!' -Q 'SELECT 1' -b -C"]
+      interval: 10s
+      retries: 10
+      start_period: 30s
+      timeout: 10s
 
   oracle:
     image: gvenzl/oracle-free:slim
@@ -164,6 +170,12 @@ services:
       ORACLE_PASSWORD: "nophi_test"
       APP_USER: "nophi"
       APP_USER_PASSWORD: "nophi_test"
+    healthcheck:
+      test: ["CMD", "/opt/oracle/healthcheck.sh"]
+      interval: 15s
+      retries: 20
+      start_period: 120s
+      timeout: 15s
 
 volumes:
   mysql-data:

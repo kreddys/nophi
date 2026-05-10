@@ -8,9 +8,13 @@ NOPHI (No PHI) is a secure **MCP (Model Context Protocol) gateway** that allows 
 
 Built on the **full-stack-fastapi-template**: PostgreSQL (governance) + FastAPI + SQLModel + React + shadcn/ui + TanStack Query/Router + Vite + bun.
 
+**Two deployment modes:**
+- **Full-stack mode** (default): Docker compose — PostgreSQL governance DB + FastAPI backend + React frontend
+- **Local mode**: No Docker, no UI — backend runs on the host, SQLite as governance DB, databases configured via `nophi.yaml`
+
 ## Commands
 
-### Running the app
+### Running the app (full-stack Docker mode)
 
 ```bash
 # Start everything (db, backend, frontend) — the normal way to run the app
@@ -28,6 +32,20 @@ docker compose logs -f frontend
 - Backend API: http://localhost:8000
 - API docs: http://localhost:8000/docs
 - Adminer (DB): http://localhost:8080
+
+### Running the app (local mode — no Docker, no UI)
+
+```bash
+# Copy and edit the config file
+cp backend/nophi.yaml.example nophi.yaml
+# Edit nophi.yaml to add your databases and redaction rules
+
+# Start the MCP server
+cd backend
+LOCAL_MODE=true uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+On first start NOPHI auto-generates a Fernet encryption key and saves it to `.nophi-key` (chmod 600). The `nophi.yaml` is read and upserted into the SQLite governance DB (`nophi.db`). Point your MCP client at `http://localhost:8000/mcp` — no authentication required in local mode.
 
 ### Backend dev tasks (local, no Docker needed)
 
@@ -47,7 +65,7 @@ cd backend && uv run pytest
 # Run a single test
 cd backend && uv run pytest tests/redaction/test_executor.py::test_name -v
 
-# DB migrations (run against Docker DB)
+# DB migrations (run against Docker DB — not needed in local mode)
 cd backend && uv run alembic upgrade head
 cd backend && uv run alembic revision --autogenerate -m "description"
 ```
@@ -85,20 +103,26 @@ docker run --rm -v $(pwd):/workspace -w /workspace python:3.10-slim bash -c "pip
 
 ### Running the full test suite
 
-**Always use the wrapper script from the project root.** It tears down any stale containers, rebuilds everything from scratch, seeds dummy data across all 4 target databases, and runs pytest inside the backend container:
+**Docker mode** — tears down stale containers, rebuilds from scratch, seeds all 4 target DBs, runs pytest inside the backend container:
 
 ```bash
 bash scripts/test-local.sh
 ```
 
-Do NOT run integration tests any other way. Running `uv run pytest` directly from the host machine skips the Docker rebuild and may use stale seed data (missing views, functions, or schema changes added since the last seed). The only exception is pure unit tests that don't touch any database — those can be run locally:
+**Local mode** — starts only the 4 target DB containers in Docker, seeds them via localhost ports, runs pytest on the host with `LOCAL_MODE=true` and SQLite governance DB:
+
+```bash
+bash scripts/test-local-mode.sh
+```
+
+Do NOT run `uv run pytest` directly from the host for integration tests against the Docker-mode stack — it skips the rebuild and may use stale seed data. The only exception is pure unit tests that don't touch any database:
 
 ```bash
 # Unit tests only (no database required) — run from backend/ directory
 cd backend && uv run pytest tests/core/ tests/redaction/test_select_enforcement.py tests/redaction/test_layer1.py tests/redaction/test_layer2.py tests/redaction/test_layer3.py tests/redaction/test_executor_internals.py -v
 ```
 
-The integration tests (`test_executor.py`, `test_redaction_gaps.py`, `test_schema_tools.py`, `test_credential_check_integration.py`) require the seeded target databases and must go through `scripts/test-local.sh`.
+The integration tests (`test_executor.py`, `test_redaction_gaps.py`, `test_schema_tools.py`, `test_credential_check_integration.py`) require the seeded target databases.
 
 Tests auto-skip for any database engine that is not reachable (probed via `SELECT 1` or `SELECT 1 FROM DUAL` for Oracle).
 
@@ -107,13 +131,24 @@ Tests auto-skip for any database engine that is not reachable (probed via `SELEC
 ```
 AI Client (Cursor/Copilot)
     ↓ MCP over HTTP
-FastAPI MCP Gateway (/mcp)  ←→  Governance DB (PostgreSQL)
+FastAPI MCP Gateway (/mcp)  ←→  Governance DB (PostgreSQL OR SQLite in local mode)
     ↓ redacted results
     ├── Layer 1: Rule-based   — exact (table, column) matching via sqlglot AST
     ├── Layer 2: Regex        — SSN, credit card, phone, email, DOB patterns
     └── Layer 3: ML model     — openai/privacy-filter (runs locally, Apache 2.0)
 Target Databases (MySQL, PostgreSQL, MSSQL, Oracle, SQLite)
 ```
+
+### Deployment modes
+
+| | Full-stack mode | Local mode |
+|---|---|---|
+| Governance DB | PostgreSQL (Docker) | SQLite (`nophi.db`) |
+| DB config | REST API + React UI | `nophi.yaml` |
+| Encryption key | `DB_ENCRYPTION_KEY` env var | Auto-generated `.nophi-key` |
+| MCP auth | JWT bearer token | None (open) |
+| Alembic migrations | Required | Not used (`create_all`) |
+| User accounts | Yes (`FIRST_SUPERUSER`) | Not required |
 
 ### Redaction Pipeline
 
@@ -143,16 +178,20 @@ Documented in `backend/tests/redaction/test_redaction_gaps.py`:
 
 ### Key Files
 
-- `backend/app/main.py` — FastAPI app entry; mounts MCP at `/mcp`
+- `backend/app/main.py` — FastAPI app entry; mounts MCP at `/mcp`; `_bootstrap_local()` runs on startup in local mode
 - `backend/app/mcp_server.py` — FastMCP server with `list_databases` and `execute_query` tools
 - `backend/app/redaction/executor.py` — `execute_and_redact()`: SQL validation, sqlglot origin resolution, SQLAlchemy execution, layer orchestration
 - `backend/app/redaction/layer1.py` — rule-based redaction
 - `backend/app/redaction/layer2.py` — regex-based PHI scan
 - `backend/app/redaction/layer3.py` — ML-based PHI detection
 - `backend/app/core/crypto.py` — Fernet encryption/decryption for database passwords at rest
+- `backend/app/core/local_config.py` — `load_or_create_encryption_key()` + `seed_from_config()` for local mode bootstrap
+- `backend/app/core/mcp_auth.py` — JWT middleware; bypassed entirely in local mode
 - `backend/app/api/routes/databases.py` — CRUD for TargetDatabase
 - `backend/app/api/routes/rules.py` — CRUD for RedactionRule
 - `backend/app/api/routes/query.py` — POST `/query` endpoint
+- `backend/nophi.yaml.example` — example local mode config (copy to `nophi.yaml`)
+- `scripts/test-local-mode.sh` — test runner for local mode (Docker target DBs, SQLite governance)
 
 ### Models
 
@@ -160,7 +199,21 @@ SQLModel **tables**: `TargetDatabase`, `RedactionRule`
 
 Plain SQLModel **classes** (not tables): `QueryRequest`, `QueryResult`, `RedactionBreakdown`
 
+**`TargetDatabase` key fields:**
+- `auth_type: str` — `"stored"` (default) or `"windows_integrated"` (MSSQL Trusted Connection / Kerberos)
+- `username: str | None` — nullable; not used when `auth_type == "windows_integrated"`
+- `password: str | None` — Fernet-encrypted at rest; nullable for windows_integrated
+
 Database passwords are stored Fernet-encrypted in `TargetDatabase.password`. `encrypt_password` / `decrypt_password` in `app/core/crypto.py` are the only two functions that touch the key. Plaintext passwords exist only in memory at connection time.
+
+### Database Authentication Types
+
+`TargetDatabase.auth_type` controls how NOPHI connects to the target database:
+
+- **`stored`** (default): Username + password stored Fernet-encrypted in the governance DB. All database types supported.
+- **`windows_integrated`**: Trusted Connection using the OS process identity (Kerberos/NTLM). MSSQL only. No username or password stored. NOPHI must run on a domain-joined host.
+
+The `_build_engine()` function in `executor.py` handles both paths. The readonly-check in `credential_check.py` is skipped for `windows_integrated` (cannot test with different credentials).
 
 ## Coding Standards
 
@@ -197,12 +250,16 @@ Database passwords are stored Fernet-encrypted in `TargetDatabase.password`. `en
 
 ## Development Workflow
 
-- **Everything runs in Docker**: `docker compose up -d` starts the full stack (db + backend + frontend)
-- Local tools (`uv`, `bun`) are only for dev tasks: linting, type-checking, test runs, client generation — not for running the app
-- After editing backend or frontend source files, rebuild the affected service: `docker compose up -d --build backend` or `docker compose up -d --build frontend`
+- **Full-stack**: `docker compose up -d` starts the full stack (db + backend + frontend)
+- **Local mode**: `LOCAL_MODE=true uv run uvicorn app.main:app` — no Docker, no UI, config from `nophi.yaml`
+- Local tools (`uv`, `bun`) are for dev tasks: linting, type-checking, test runs, client generation
+- After editing backend or frontend source files in Docker mode, rebuild: `docker compose up -d --build backend`
 - The `.env` file is gitignored — copy `.env.example` and fill in secrets
 - Email addresses in `.env` must use valid TLDs (`.local` is invalid per RFC; use `.dev` or `.io`)
+- Alembic migrations apply only to the PostgreSQL governance DB (full-stack mode). Local mode uses `SQLModel.metadata.create_all()` instead and does not run Alembic.
 
 ## MCP Server
 
 The MCP gateway is mounted at `/mcp` using `mcp.streamable_http_app()`. Tools use lazy imports inside function bodies to avoid circular imports at module load time. The `execute_query` tool enforces SELECT-only SQL and passes results through all three redaction layers.
+
+In **local mode**, `MCPAuthMiddleware` passes all requests through without JWT validation — the server is intended to run on localhost and is not exposed to the network.

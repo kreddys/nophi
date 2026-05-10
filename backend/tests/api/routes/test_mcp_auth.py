@@ -9,6 +9,12 @@ from app.core.config import settings
 from app.core.security import create_access_token
 from app.main import app
 
+# MCP auth is intentionally disabled in local mode — skip the rejection tests.
+pytestmark = pytest.mark.skipif(
+    settings.LOCAL_MODE,
+    reason="MCP JWT auth is bypassed in local mode; these tests apply to full-stack mode only",
+)
+
 
 @pytest.fixture(scope="module")
 def client() -> TestClient:

@@ -1,5 +1,7 @@
 """ASGI middleware that enforces JWT Bearer auth on the MCP sub-application."""
 
+from uuid import UUID
+
 import jwt
 from jwt.exceptions import InvalidTokenError
 from pydantic import ValidationError
@@ -28,6 +30,10 @@ class MCPAuthMiddleware:
             await self.app(scope, receive, send)
             return
 
+        if settings.LOCAL_MODE:
+            await self.app(scope, receive, send)
+            return
+
         headers: dict[bytes, bytes] = dict(scope.get("headers", []))
         raw_auth = headers.get(b"authorization", b"")
         auth = raw_auth.decode("latin-1")
@@ -48,7 +54,7 @@ class MCPAuthMiddleware:
             return
 
         with Session(engine) as session:
-            user = session.get(User, token_data.sub)
+            user = session.get(User, UUID(token_data.sub) if token_data.sub else None)
 
         if not user:
             await _FORBIDDEN(scope, receive, send)
