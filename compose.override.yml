@@ -88,7 +88,7 @@ services:
       EMAILS_FROM_EMAIL: "noreply@example.com"
 
   mysql:
-    image: mysql:8.4
+    image: mysql:9.7
     restart: "no"
     ports:
       - "3306:3306"
